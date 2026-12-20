@@ -2,7 +2,7 @@ import { createHash, createPrivateKey, createPublicKey, randomUUID } from 'node:
 import { constants } from 'node:fs';
 import { chmod, link, lstat, mkdir, open, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { configurationDirectory, validateBaseUrl } from './configuration.js';
+import { configurationDirectory, STAGING_BASE_URL, validateBaseUrl } from './configuration.js';
 import { canonicalPublicKey, decodeBase64Url, encodeBase64Url, installationFingerprint, type P256Jwk } from './crypto/p256.js';
 import { portableCrypto } from './crypto/runtime.js';
 
@@ -24,6 +24,7 @@ export class IdentityStorageError extends Error {
 }
 
 interface IdentityLocation {
+  signing: boolean;
   baseUrl: string;
   apiKeyHash: string;
   directory: string;
@@ -42,15 +43,17 @@ interface StoredIdentity {
 const MAX_FILE_BYTES = 8192;
 const MAX_PKCS8_BYTES = 1024;
 
-function location(baseUrl: string, apiKey: string): IdentityLocation {
+function location(baseUrl: string, apiKey: string, signing = false): IdentityLocation {
   if (typeof baseUrl !== 'string' || baseUrl.length > 2048
     || typeof apiKey !== 'string' || !apiKey || Buffer.byteLength(apiKey, 'utf8') > 8192
     || /[\u0000-\u001f\u007f]/.test(apiKey)) throw new IdentityStorageError();
   const normalizedBase = validateBaseUrl(baseUrl);
+  if (signing ? normalizedBase !== STAGING_BASE_URL || !/^mls2_[A-Za-z0-9_-]{43}$/.test(apiKey)
+    : /(?:^|[\s,"'])mls2_/i.test(apiKey)) throw new IdentityStorageError();
   const apiKeyHash = createHash('sha256').update(apiKey, 'utf8').digest('hex');
   const scopeHash = createHash('sha256').update(JSON.stringify([normalizedBase, apiKeyHash]), 'utf8').digest('hex');
-  const directory = join(resolve(configurationDirectory()), 'identities');
-  return { baseUrl: normalizedBase, apiKeyHash, directory, file: join(directory, `${scopeHash}.json`) };
+  const directory = join(resolve(configurationDirectory()), signing ? 'signing-identities' : 'identities');
+  return { signing, baseUrl: normalizedBase, apiKeyHash, directory, file: join(directory, `${scopeHash}.json`) };
 }
 
 function additionalData(scope: IdentityLocation, installationId: string): Uint8Array<ArrayBuffer> {
@@ -120,7 +123,9 @@ async function readStored(scope: IdentityLocation, apiKey: string): Promise<Inst
       // Check the encrypted private key really belongs to the public fingerprint.
       const publicJwk = createPublicKey(createPrivateKey({ key: Buffer.from(pkcs8.buffer, pkcs8.byteOffset, pkcs8.byteLength), format: 'der', type: 'pkcs8' })).export({ format: 'jwk' });
       if (JSON.stringify(canonicalPublicKey(publicJwk)) !== JSON.stringify(publicKey)) throw new IdentityStorageError();
-      const privateKey = await portableCrypto().subtle.importKey('pkcs8', pkcs8, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+      const privateKey = scope.signing
+        ? await portableCrypto().subtle.importKey('pkcs8', pkcs8, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign'])
+        : await portableCrypto().subtle.importKey('pkcs8', pkcs8, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
       return { installationId: stored.installationId, publicKey, privateKey };
     } finally { pkcs8.fill(0); }
   } finally { await handle.close(); }
@@ -131,17 +136,34 @@ export async function loadIdentity(baseUrl: string, apiKey: string): Promise<Ins
   try { return await readStored(location(baseUrl, apiKey), apiKey); } catch { throw new IdentityStorageError(); }
 }
 
-/** Publish a complete encrypted file with an atomic, no-replace hard link. */
 export async function loadOrCreateIdentity(baseUrl: string, apiKey: string): Promise<InstallationIdentity> {
-  let temporary: string | undefined;
-  let pkcs8: Uint8Array<ArrayBuffer> | undefined;
   try {
     const scope = location(baseUrl, apiKey);
     const existing = await readStored(scope, apiKey);
     if (existing) return existing;
+    const pair = await portableCrypto().subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+    return await publishIdentity(scope, apiKey, pair);
+  } catch { throw new IdentityStorageError(); }
+}
+
+export async function loadSigningIdentity(apiKey: string): Promise<InstallationIdentity | undefined> {
+  try { return await readStored(location(STAGING_BASE_URL, apiKey, true), apiKey); }
+  catch { throw new IdentityStorageError(); }
+}
+
+/** Only called after the staging API verified proof from this exact signing pair. */
+export async function saveSigningIdentity(apiKey: string, pair: CryptoKeyPair): Promise<void> {
+  if (pair.privateKey.algorithm.name !== 'ECDSA' || !pair.privateKey.usages.includes('sign')) throw new IdentityStorageError();
+  await publishIdentity(location(STAGING_BASE_URL, apiKey, true), apiKey, pair);
+}
+
+/** Publish a complete encrypted file with an atomic, no-replace hard link. */
+async function publishIdentity(scope: IdentityLocation, apiKey: string, pair: CryptoKeyPair): Promise<InstallationIdentity> {
+  let temporary: string | undefined;
+  let pkcs8: Uint8Array<ArrayBuffer> | undefined;
+  try {
     await privateDirectory(scope.directory);
     const runtime = portableCrypto();
-    const pair = await runtime.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
     const exported = await runtime.subtle.exportKey('jwk', pair.publicKey);
     const publicKey = canonicalPublicKey({ crv: exported.crv, kty: exported.kty, x: exported.x, y: exported.y });
     const installationId = await installationFingerprint(publicKey);
@@ -162,7 +184,7 @@ export async function loadOrCreateIdentity(baseUrl: string, apiKey: string): Pro
     } finally { await file.close(); }
     try { await link(temporary, scope.file); } catch (error) {
       // A concurrent winner owns the identity. Never overwrite or rotate it.
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if (scope.signing || (error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }
     await unlink(temporary);
     temporary = undefined;
@@ -171,7 +193,7 @@ export async function loadOrCreateIdentity(baseUrl: string, apiKey: string): Pro
       try { await directory.sync(); } finally { await directory.close(); }
     }
     const installed = await readStored(scope, apiKey);
-    if (!installed) throw new IdentityStorageError();
+    if (!installed || (scope.signing && installed.installationId !== installationId)) throw new IdentityStorageError();
     return installed;
   } catch { throw new IdentityStorageError(); } finally {
     pkcs8?.fill(0);

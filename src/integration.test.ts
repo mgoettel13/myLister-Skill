@@ -97,7 +97,7 @@ test('legacy transport blocks even public health checks for integration keys', a
   let sent = 0;
   const transport = createSkillFetch(async () => { sent++; return response(context); });
   for (const path of ['health', 'version', 'skill/context', 'skill/enrollment', 'lists', 'contacts']) {
-    for (const value of [key, 'mli2_bad', 'legacy, ' + key]) {
+    for (const value of [key, 'mli2_bad', 'legacy, ' + key, key.replace('mli2_', 'mls2_'), 'mls2_bad']) {
       const result = await transport(STAGING_BASE_URL + '/v1/' + path, { headers: { 'X-API-Key': value } });
       assert.equal(result.status, 423);
     }

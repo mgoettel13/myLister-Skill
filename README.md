@@ -18,7 +18,18 @@ npm ci
 
 The prepare script builds the client. Install this complete folder in your host's configured skills directory. Copying SKILL.md alone does not install the executable. For OpenClaw, use the skills directory configured for that instance. Dot uses local skills through its connected computer, which must be online with the ChatGPT app running. See [official Dot documentation](https://learn.chatgpt.com/docs/dots).
 
-## Staging preview for selected lists
+## Pair this Skill in staging
+
+When Skill pairing is enabled, start from the computer that will run the Skill. Pin `LISTER_ENVIRONMENT` to `staging` and use a private, persistent `LISTER_CONFIG_DIR` for this installation. Keep the default staging API.
+
+1. In a private interactive terminal, run `node dist/index.js pair skill`. Keep the terminal open.
+2. Open the link it displays in your browser. The link carries only the public signing key. Choose the lists, permissions and expiry. Check the account and compare the first eight fingerprint characters in Settings → Integrations with the terminal. If they differ, cancel. Enter the last eight characters from the terminal in Settings and approve once.
+3. Paste the issued Skill key at the hidden terminal prompt within ten minutes. Keep it out of chat and command arguments. The Skill verifies the approved fingerprint with the staging API before saving its encrypted signing key.
+4. Configure that same key through the host's private `LISTER_STAGING_API_KEY` setting. Restart the Skill and ask “Am I connected?” A successful check confirms the installation. Lists remain locked in this preview.
+
+The [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449.html) proof uses a dedicated ES256 signing key. The Skill saves the encrypted signing key under `signing-identities`. Protect both the host secret and private directory. Someone who copies both can act as this installation. A copied API key alone cannot recreate it. If setup is interrupted after issuance, the installation is lost, or you need to replace a key, revoke the connection and pair again.
+
+## Staging preview for ordinary app keys
 
 When enabled, **Settings → Integrations** issues a key for selected lists. Save it once in the host's private `LISTER_STAGING_API_KEY` setting and pin `LISTER_ENVIRONMENT` to `staging`. Run `node dist/index.js show connection status` or ask “Am I connected?” The Skill verifies the key at the default staging API and reports the list count, selected permissions and expiry. It never prints list IDs or the key.
 

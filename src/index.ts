@@ -20,6 +20,8 @@ import type { ApiEnvironment } from './configuration.js';
 import { createSkillFetch } from './encrypted-client.js';
 import { loadIdentity, loadOrCreateIdentity } from './identity.js';
 import { INTEGRATION_LOCKED, integrationStatus, isIntegrationKey } from './integration.js';
+import { PAIRED_LOCKED, skillStatus } from './skill-pairing.js';
+import { pairInTerminal } from './pairing-terminal.js';
 
 const fetch = createSkillFetch(nodeFetch);
 const initial = initialConfiguration();
@@ -1852,11 +1854,16 @@ async function connectionStatus(): Promise<string> {
 }
 
 export async function handleCommand(input: string): Promise<string> {
-  if (/mli2_[A-Za-z0-9_-]{43}/i.test(input)) {
+  if (/ml[is]2_[A-Za-z0-9_-]{43}/i.test(input)) {
     return '❌ Keep integration keys out of commands and chat. Rotate any exposed key and set LISTER_STAGING_API_KEY in the host’s secret settings.';
   }
+  if (/^pair skill$/i.test(input.trim())) return 'Run "node dist/index.js pair skill" in a private local terminal. Keep the key out of chat.';
   const parsed = parseIntent(input);
   if (isIntegrationKey(runtimeApiKey) && parsed.intent !== 'set_api_environment') {
+    if (/^mls2_/i.test(runtimeApiKey)) {
+      if (parsed.intent === 'connection_status') return skillStatus(runtimeBaseUrl, runtimeApiKey);
+      return `🔒 ${PAIRED_LOCKED}`;
+    }
     if (parsed.intent === 'connection_status') return integrationStatus(runtimeBaseUrl, runtimeApiKey);
     if (parsed.intent === 'set_api_key') return '❌ Configure LISTER_STAGING_API_KEY in the host’s secret settings. Then run "show connection status".';
     return `🔒 ${INTEGRATION_LOCKED}`;
@@ -2448,7 +2455,12 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     process.exit(1);
   }
 
-  handleCommand(input).then(console.log).catch(console.error);
+  if (/^pair skill$/i.test(input.trim())) {
+    pairInTerminal(runtimeBaseUrl).then(result => {
+      console.log(result);
+      if (!result.startsWith('✅')) process.exitCode = 1;
+    }).catch(() => { console.error('Pairing could not be completed.'); process.exitCode = 1; });
+  } else handleCommand(input).then(console.log).catch(console.error);
 }
 
 export default handleCommand;

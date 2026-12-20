@@ -15,7 +15,8 @@
   "author": "Larry",
   "license": "MIT",
   "dependencies": {
-    "node-fetch": "^3.3.2"
+    "node-fetch": "^3.3.2",
+    "oauth4webapi": "3.8.9"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",

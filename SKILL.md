@@ -11,7 +11,9 @@ For a new installation, update, missing runtime, or incomplete setup on Dot/Open
 
 ## Setup
 
-**Staging connection preview.** For a key from **Settings → Integrations**, use the default staging API and the host's private `LISTER_STAGING_API_KEY` setting. Pin `LISTER_ENVIRONMENT` to `staging` and run `node dist/index.js show connection status`. Report the selected permissions, list count and expiry. Encrypted content stays locked. Do not run enrollment or switch to an account-wide key to bypass this limit.
+**Pairing the Skill in staging.** Use the default staging API, pin `LISTER_ENVIRONMENT` to `staging` and preserve the private installation directory. The owner runs `node dist/index.js pair skill` directly in a private local terminal. In Settings → Integrations they check the account and first eight fingerprint characters, enter the last eight, and approve once. They enter the issued key at the hidden prompt and keep the same key in the host's staging secret setting. Do not collect or relay keys through chat or command arguments. See [pairing instructions](README.md#pair-this-skill-in-staging).
+
+**Staging connection preview.** For paired Skill keys and ordinary app keys from **Settings → Integrations**, use the host's private `LISTER_STAGING_API_KEY` setting. Run `node dist/index.js show connection status`. Report the selected permissions, list count and expiry. Encrypted content stays locked. Never run account-wide enrollment or automatically replace a missing installation to bypass this limit.
 
 **Existing account-wide access.** Each installation has its own MyLister API key, managed in **MyLister Settings > API Keys**. Access covers the user's existing and future account content with their current rights. Shared-list read-only permissions remain read-only.
 
