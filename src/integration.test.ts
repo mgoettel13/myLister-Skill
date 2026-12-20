@@ -43,6 +43,27 @@ test('one staging status request, no body, no redirects and no private identifie
   assert.match(second, /read, add and complete tasks on 2 lists/);
 });
 
+test('all five canonical permission choices are exact and keep content locked', async () => {
+  for (const [permissions, description] of [
+    [['read'], 'read only'],
+    [['add'], 'add only'],
+    [['read', 'add'], 'read and add tasks'],
+    [['read', 'complete'], 'read and complete tasks'],
+    [['read', 'add', 'complete'], 'read, add and complete tasks'],
+  ] as const) {
+    const result = await integrationStatus(STAGING_BASE_URL, key, async () => response({ ...context, permissions }));
+    assert.equal(result.split('\n')[1], `Selected permissions: ${description} on 1 list.`);
+    assert.match(result, /Encrypted lists are still locked/);
+    if (permissions[0] === 'add') {
+      assert.match(result, /Existing tasks cannot be viewed or changed/);
+      assert.doesNotMatch(result, /read/i);
+    }
+    const unlocked = await integrationStatus(STAGING_BASE_URL, key,
+      async () => response({ ...context, permissions, contentReady: true }));
+    assert.match(unlocked, /^❌/);
+  }
+});
+
 test('invalid keys and non-staging hosts cannot send an integration request', async () => {
   let sent = 0;
   const transport = async () => { sent++; return response(context); };
@@ -59,7 +80,11 @@ test('incomplete or unexpected permissions, identity and expiry fail closed', as
   for (const changes of [
     { listIds: [] }, { listIds: ['bad'] }, { listIds: [context.id, context.id] }, { id: null },
     { listIds: Array.from({ length: 21 }, (_, i) => String(i).padStart(24, '0')) },
-    { permissions: ['read', 'delete'] }, { permissions: ['read', 'add'] }, { permissions: [] },
+    { permissions: ['read', 'delete'] }, { permissions: ['add', 'read'] }, { permissions: [] },
+    { permissions: ['complete'] }, { permissions: ['add', 'complete'] }, { permissions: ['complete', 'read'] },
+    { permissions: ['read', 'complete', 'add'] }, { permissions: ['read', 'read'] }, { permissions: ['add', 'add'] },
+    { permissions: ['read', 'add', 'add'] }, { permissions: ['read,add'] }, { permissions: [['add']] },
+    { permissions: ['Add'] }, { permissions: ['read', null] },
     { permissions: ['read', 'add', 'complete', 'share'] }, { permissions: 'read' },
     { expiresAt: 'invalid' }, { expiresAt: '2099-01-01T00:00:00' }, { expiresAt: '2000-01-01T00:00:00Z' },
     { expiresAt: '2099-02-31T12:00:00Z' }, { contentReady: true }, { contentReady: undefined },

@@ -11,7 +11,7 @@ import { pairSkill, skillStatus, type ApprovalPrompt } from './skill-pairing.js'
 const key = 'mls2_' + 's'.repeat(43);
 const endpoint = STAGING_BASE_URL + '/v1/integrations/skill/context';
 const grant = {
-  id: 'a'.repeat(24), listIds: ['b'.repeat(24)], permissions: ['read'],
+  id: 'a'.repeat(24), listIds: ['b'.repeat(24)], permissions: ['add'],
   expiresAt: '2099-01-01T10:00:00.123+00:00', contentReady: false,
 };
 function isolated(t: TestContext) {
@@ -40,6 +40,8 @@ test('public approval link matches the signing identity, fresh RFC 9449 proof an
   };
   const result = await pairSkill(STAGING_BASE_URL, prompt, transport);
   assert.match(result, /Installation paired/);
+  assert.match(result, /add only on 1 list/);
+  assert.doesNotMatch(result, /read/i);
   assert.ok(!result.includes(key));
   const publicJson = Buffer.from(link.split('#skill=')[1], 'base64url').toString();
   const publicKey = JSON.parse(publicJson);
@@ -112,6 +114,7 @@ test('public approval link matches the signing identity, fresh RFC 9449 proof an
   });
   const output = run(directory);
   assert.match(output, /connection verified/);
+  assert.match(output, /Existing tasks cannot be viewed or changed/);
   assert.equal(output.match(/lists stay locked/g)?.length, 2);
   assert.ok(!output.includes(key));
   const other = isolated(t);

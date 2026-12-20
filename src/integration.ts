@@ -14,25 +14,37 @@ function isId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{24}$/.test(value);
 }
 
+// Match the exact ordered grant. Never infer permissions from the number of actions.
+const choices = [
+  [['read'], 'read only'],
+  [['add'], 'add only'],
+  [['read', 'add'], 'read and add tasks'],
+  [['read', 'complete'], 'read and complete tasks'],
+  [['read', 'add', 'complete'], 'read, add and complete tasks'],
+] as const;
+
 export function describeConnection(value: unknown): { verified: boolean; message: string } {
   const invalid = { verified: false, message: INVALID_CONTEXT };
   if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid;
   const { id, listIds, permissions, expiresAt, contentReady } = value as Record<string, unknown>;
+  if (!Array.isArray(permissions)) return invalid;
+  const choice = choices.find(([actions]) => actions.length === permissions.length &&
+    actions.every((action, index) => action === permissions[index]));
+  if (!choice) return invalid;
   if (Object.keys(value).length !== 5 || contentReady !== false || !isId(id) ||
       !Array.isArray(listIds) || !listIds.length || listIds.length > 20 || !listIds.every(isId) ||
       new Set(listIds).size !== listIds.length ||
-      !Array.isArray(permissions) || permissions[0] !== 'read' ||
-      !(permissions.length === 1 || (permissions.length === 3 && permissions[1] === 'add' && permissions[2] === 'complete')) ||
       typeof expiresAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(expiresAt) ||
       !Number.isFinite(Date.parse(expiresAt))) return invalid;
   const expiry = new Date(expiresAt);
   if (!expiry.toISOString().startsWith(expiresAt.slice(0, 19))) return invalid;
   if (expiry.getTime() <= Date.now()) return { verified: false, message: INVALID_KEY };
 
-  const access = permissions.length === 1 ? 'read only' : 'read, add and complete tasks';
+  const [actions, access] = choice;
   const message = [
     '✅ Staging connection verified.',
     `Selected permissions: ${access} on ${listIds.length} ${listIds.length === 1 ? 'list' : 'lists'}.`,
+    ...(actions[0] === 'add' ? ['Existing tasks cannot be viewed or changed.'] : []),
     `Expires: ${expiry.toISOString()}`,
     'Encrypted lists are still locked. This preview verifies the key only.',
   ].join('\n');
