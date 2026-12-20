@@ -1,4 +1,6 @@
 import { pairSkill, type ApprovalPrompt } from './skill-pairing.js';
+import { forgetWindows, pairWindows } from './windows-pairing.js';
+import { createInterface } from 'node:readline/promises';
 
 // Only the interactive CLI may prompt. Never use a chat message, arguments or a redirected stream.
 const readSecret: ApprovalPrompt = async ({ link, installationId }) => {
@@ -55,5 +57,23 @@ const readSecret: ApprovalPrompt = async ({ link, installationId }) => {
 
 export async function pairInTerminal(baseUrl: string): Promise<string> {
   if (!process.stdin.isTTY || !process.stdout.isTTY) return '❌ Pairing requires an interactive local terminal with hidden input.';
+  if (process.env.LISTER_SKILL_STORAGE) {
+    return pairWindows(baseUrl, request => {
+      process.stdout.write('Personal Windows profiles only. Pasting will save this Skill key in Windows Credential Manager. It may sync with your profile. Press Ctrl+C to cancel.\n');
+      return readSecret(request);
+    });
+  }
   return pairSkill(baseUrl, readSecret);
+}
+
+export async function forgetInTerminal(baseUrl: string): Promise<string> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return '❌ Forget requires an interactive local terminal.';
+  return forgetWindows(baseUrl, async id => {
+    const terminal = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      const answer = await terminal.question('Forget the saved Windows key for installation ' + id.slice(0, 8)
+        + '? This leaves the app connection active. Type FORGET to confirm: ', { signal: AbortSignal.timeout(60000) });
+      return answer === 'FORGET';
+    } finally { terminal.close(); }
+  });
 }

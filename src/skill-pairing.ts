@@ -14,7 +14,8 @@ const missing = '❌ This key needs its original installation. Restore the origi
 export const PAIRED_LOCKED = 'This preview checks the installation only. Encrypted lists stay locked. Run "show connection status" to verify the connection.';
 
 export type ApprovalPrompt = (request: { link: string; installationId: string }) => Promise<string>;
-type Transport = (url: string, init: RequestInit) => Promise<Response>;
+export type Transport = (url: string, init: RequestInit) => Promise<Response>;
+type Remember = (key: string, installationId: string) => Promise<void>;
 
 async function check(key: string, pair: CryptoKeyPair, installationId: string, transport: Transport) {
   const response = await oauth.protectedResourceRequest(
@@ -55,7 +56,7 @@ async function check(key: string, pair: CryptoKeyPair, installationId: string, t
 }
 
 /** Generate before approval. Never save an identity for a mismatched or unverified grant. */
-export async function pairSkill(baseUrl: string, prompt: ApprovalPrompt, transport: Transport = fetch): Promise<string> {
+export async function pairSkill(baseUrl: string, prompt: ApprovalPrompt, transport: Transport = fetch, remember?: Remember): Promise<string> {
   if (baseUrl !== STAGING_BASE_URL) return wrongHost;
   try {
     const pair = await oauth.generateKeyPair('ES256', { extractable: true });
@@ -71,6 +72,11 @@ export async function pairSkill(baseUrl: string, prompt: ApprovalPrompt, transpo
     if (!status.verified) return status.message;
     try { await saveSigningIdentity(key, pair); }
     catch { return '❌ Could not safely save the signing key. Check private storage. Revoke the issued key before pairing again.'; }
+    if (remember) {
+      try { await remember(key, installationId); }
+      catch { return '❌ Could not confirm secure storage. Revoke the issued key in Settings → Integrations and check Windows Credential Manager before pairing again.'; }
+      return status.message + '\nInstallation paired. Windows Credential Manager saved the key for this profile. No second paste is needed.';
+    }
     return status.message + '\nInstallation paired. Keep the same key in the host’s LISTER_STAGING_API_KEY secret setting.';
   } catch {
     return unavailable;
@@ -78,12 +84,12 @@ export async function pairSkill(baseUrl: string, prompt: ApprovalPrompt, transpo
 }
 
 /** Status never creates or replaces signing keys. */
-export async function skillStatus(baseUrl: string, key: string, transport: Transport = fetch): Promise<string> {
+export async function skillStatus(baseUrl: string, key: string, transport: Transport = fetch, expectedId?: string): Promise<string> {
   if (baseUrl !== STAGING_BASE_URL) return wrongHost;
   if (!tokenPattern.test(key)) return invalidKey;
   try {
     const identity = await loadSigningIdentity(key);
-    if (!identity) return missing;
+    if (!identity || (expectedId !== undefined && expectedId !== identity.installationId)) return missing;
     const publicKey = await crypto.subtle.importKey('jwk', identity.publicKey, { name: 'ECDSA', namedCurve: 'P-256' }, true, ['verify']);
     return (await check(key, { publicKey, privateKey: identity.privateKey }, identity.installationId, transport)).message;
   } catch {

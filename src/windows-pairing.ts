@@ -1,0 +1,151 @@
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, open, realpath, unlink } from 'node:fs/promises';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { configurationDirectory, STAGING_BASE_URL } from './configuration.js';
+import { pairSkill, skillStatus, type ApprovalPrompt, type Transport } from './skill-pairing.js';
+
+// A credential for this preview never enters the general API client or process environment.
+interface Entry {
+  getPassword(): Promise<string | null>;
+  setPassword(key: string): Promise<void>;
+  deleteCredential(): Promise<boolean>;
+}
+type Store = (target: string) => Entry;
+type Provider = () => Promise<Store>;
+const unavailable = '❌ Windows pairing is unavailable. Use a private Windows profile with the original installation folder and default staging API. Remove conflicting key settings.';
+const missing = '❌ No saved Skill connection. Pair this installation in a private terminal.';
+const conflict = '❌ A Windows connection already exists. Revoke it in Settings → Integrations and forget it locally before replacing it.';
+const invalid = '❌ Could not verify the saved Windows connection. Check the original profile and installation folder.';
+const keyPattern = /^mls2_[A-Za-z0-9_-]{43}$/;
+
+async function nativeProvider(): Promise<Store> {
+  if (process.platform !== 'win32' || process.env.NAPI_RS_NATIVE_LIBRARY_PATH || process.env.NAPI_RS_FORCE_WASI) {
+    throw new Error();
+  }
+  // Optional native package. Builds without optional dependencies retain host-managed keys.
+  const name = '@napi-rs/keyring';
+  const { AsyncEntry } = await import(name);
+  return target => AsyncEntry.withTarget(target, 'MyLister Skill staging', 'MyLister');
+}
+
+function allowed(baseUrl: string) {
+  return process.env.LISTER_SKILL_STORAGE === 'windows' && process.env.LISTER_ENVIRONMENT === 'staging'
+    && baseUrl === STAGING_BASE_URL && !!process.env.LISTER_CONFIG_DIR && isAbsolute(configurationDirectory())
+    && !process.env.LISTER_STAGING_BASE_URL && !process.env.LISTER_STAGING_URL && !process.env.LISTER_BASE_URL
+    && !process.env.LISTER_STAGING_API_KEY && !process.env.LISTER_API_KEY;
+}
+
+async function location(create: boolean) {
+  const path = configurationDirectory();
+  if (process.platform === 'win32') {
+    const root = process.env.LOCALAPPDATA;
+    if (!root || !/^[a-z]:\\/i.test(root) || !/^[a-z]:\\/i.test(path)) throw new Error();
+    const parts = relative(root, path).split(sep);
+    if (parts.some(part => !part || part === '..' || /[.: ]$|[:]/.test(part))) throw new Error();
+    // Validate each ancestor before creating its child. Do not follow junctions.
+    let current = resolve(root);
+    async function localDirectory(folder: string) {
+      const info = await lstat(folder);
+      if (!info.isDirectory() || info.isSymbolicLink() || await realpath(folder) !== folder) throw new Error();
+    }
+    await localDirectory(current);
+    for (const part of parts) {
+      current = join(current, part);
+      if (create) {
+        try { await mkdir(current, { mode: 0o700 }); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+      }
+      await localDirectory(current);
+    }
+    if (current !== resolve(path)) throw new Error();
+  } else if (create) await mkdir(path, { recursive: true, mode: 0o700 });
+  const status = await lstat(path);
+  if (!status.isDirectory() || status.isSymbolicLink()) throw new Error();
+  const directory = await realpath(path);
+  if (process.platform === 'win32' && !/^[a-z]:\\/i.test(directory)) throw new Error();
+  return { directory, marker: join(directory, 'windows-skill.id') };
+}
+
+async function fingerprint(marker: string): Promise<string | undefined> {
+  let status;
+  try { status = await lstat(marker); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+  if (!status.isFile() || status.isSymbolicLink() || status.size !== 64 || status.nlink !== 1) throw new Error();
+  const file = await open(marker, 'r');
+  try {
+    const data = Buffer.alloc(65);
+    if ((await file.read(data)).bytesRead !== 64) throw new Error();
+    const id = data.subarray(0, 64).toString('utf8');
+    if (!/^[0-9a-f]{64}$/.test(id)) throw new Error();
+    return id;
+  } finally { await file.close(); }
+}
+
+function entry(store: Store, directory: string, id: string) {
+  const scope = createHash('sha256').update(JSON.stringify([STAGING_BASE_URL, directory, id])).digest('hex');
+  return store('MyLister-Skill-Staging-' + scope);
+}
+
+export async function pairWindows(baseUrl: string, prompt: ApprovalPrompt, transport: Transport = fetch,
+                                  provider: Provider = nativeProvider): Promise<string> {
+  if (!allowed(baseUrl)) return unavailable;
+  try {
+    const store = await provider();
+    const { directory, marker } = await location(true);
+    if (await fingerprint(marker)) return conflict;
+    return await pairSkill(baseUrl, prompt, transport, async (key, id) => {
+      if (!allowed(baseUrl) || directory !== (await location(false)).directory) throw new Error();
+      const credential = entry(store, directory, id);
+      if (await credential.getPassword() !== null) throw new Error();
+      // Only a verified installation can claim this folder. Never replace a concurrent winner.
+      const file = await open(marker, 'wx', 0o600);
+      try {
+        await file.writeFile(id);
+        await file.sync();
+      } finally { await file.close(); }
+      try {
+        await credential.setPassword(key);
+        if (await credential.getPassword() !== key || await fingerprint(marker) !== id) throw new Error();
+      } catch {
+        // Keep the marker if removal cannot be confirmed so the owner can retry forget.
+        const saved = await credential.getPassword();
+        if (saved === key) await credential.deleteCredential();
+        if (await credential.getPassword() === null && await fingerprint(marker) === id) await unlink(marker);
+        throw new Error();
+      }
+    });
+  } catch { return unavailable; }
+}
+
+export async function windowsStatus(baseUrl: string, transport: Transport = fetch,
+                                    provider: Provider = nativeProvider): Promise<string> {
+  if (!allowed(baseUrl)) return unavailable;
+  try {
+    const { directory, marker } = await location(false);
+    const id = await fingerprint(marker);
+    if (!id) return missing;
+    const key = await entry(await provider(), directory, id).getPassword();
+    if (!key || !keyPattern.test(key)) return invalid;
+    return await skillStatus(baseUrl, key, transport, id);
+  } catch { return invalid; }
+}
+
+export async function forgetWindows(baseUrl: string, confirm: (id: string) => Promise<boolean>,
+                                    provider: Provider = nativeProvider): Promise<string> {
+  if (!allowed(baseUrl)) return unavailable;
+  try {
+    const { directory, marker } = await location(false);
+    const id = await fingerprint(marker);
+    if (!id) return missing;
+    if (!await confirm(id)) return 'Cancelled. No changes made.';
+    if (await fingerprint(marker) !== id) return invalid;
+    const credential = entry(await provider(), directory, id);
+    if (!await credential.deleteCredential()) return invalid;
+    if (await credential.getPassword() !== null || await fingerprint(marker) !== id) return invalid;
+    await unlink(marker);
+    return '✅ Windows no longer remembers this Skill key. Revoke the connection separately in Settings → Integrations.';
+  } catch { return '❌ Could not confirm removal. Revoke the connection in Settings → Integrations.'; }
+}

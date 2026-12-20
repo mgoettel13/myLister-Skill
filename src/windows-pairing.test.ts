@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { PRODUCTION_BASE_URL, STAGING_BASE_URL as api } from './configuration.js';
+import { forgetWindows, pairWindows, windowsStatus } from './windows-pairing.js';
+
+function fixture(t: TestContext) {
+  const saved = process.env;
+  const root = mkdtempSync(join(process.platform === 'win32' ? process.env.LOCALAPPDATA! : join(process.cwd(), 'dist'), 'qa-windows-'));
+  const folder = join(root, 'installation');
+  process.env = {
+    ...Object.fromEntries(Object.entries(saved).filter(([name]) => !name.toUpperCase().startsWith('LISTER_'))),
+    LISTER_ENVIRONMENT: 'staging', LISTER_CONFIG_DIR: folder, LISTER_SKILL_STORAGE: 'windows',
+  };
+  t.after(() => { process.env = saved; rmSync(root, { recursive: true, force: true }); });
+  const key = 'mls2_' + randomBytes(32).toString('base64url');
+  const credentials = new Map<string, string>();
+  const state = { id: '', prompts: 0, requests: 0, writes: 0, revoked: false };
+  const prompt = async ({ installationId }: { installationId: string }) => {
+    state.id = installationId;
+    state.prompts++;
+    return key;
+  };
+  const grant = () => ({
+    installationId: state.id, id: 'a'.repeat(24), listIds: ['b'.repeat(24)], permissions: ['read'],
+    expiresAt: '2099-01-01T10:00:00.123+00:00', contentReady: false,
+  });
+  const transport = async (url: string, init: RequestInit) => {
+    state.requests++;
+    const headers = new Headers(init.headers);
+    assert.equal(url, api + '/v1/integrations/skill/context');
+    assert.equal(init.redirect, 'error');
+    assert.ok(headers.has('dpop') && headers.get('authorization') === 'DPoP ' + key);
+    return Response.json(grant(), { status: state.revoked ? 401 : 200 });
+  };
+  const provider = async () => (target: string) => ({
+    async getPassword() { return credentials.get(target) ?? null; },
+    async setPassword(value: string) { state.writes++; credentials.set(target, value); },
+    async deleteCredential() { return credentials.delete(target); },
+  });
+  return { key, state, credentials, provider, transport, prompt, root, folder, marker: join(folder, 'windows-skill.id'), grant };
+}
+
+test('one paste, signed status, no clear key on disk, no replacement, explicit local forget', async t => {
+  const h = fixture(t);
+  const pair = () => pairWindows(api, h.prompt, h.transport, h.provider);
+  const status = () => windowsStatus(api, h.transport, h.provider);
+  const message = await pair();
+  assert.match(message, /Windows Credential Manager saved/);
+  assert.ok(!message.includes(h.key));
+  assert.match(await pair(), /already exists/);
+  assert.equal(h.state.prompts, 1);
+  assert.equal(h.state.writes, 1);
+  assert.equal(readFileSync(h.marker, 'utf8'), h.state.id);
+  for (const file of readdirSync(h.folder, { recursive: true, withFileTypes: true })) {
+    if (file.isFile()) assert.ok(!readFileSync(join(file.parentPath, file.name)).includes(h.key));
+  }
+  assert.match(await status(), /connection verified/);
+  h.state.revoked = true;
+  assert.match(await status(), /^❌/);
+  assert.match(await forgetWindows(api, async () => false, h.provider), /Cancelled/);
+  assert.equal(h.credentials.size, 1);
+  assert.match(await forgetWindows(api, async id => id === h.state.id, h.provider), /Revoke.*separately/);
+  assert.equal(h.credentials.size, 0);
+  assert.match(await status(), /No saved Skill/);
+  assert.equal(h.state.requests, 3);
+});
+
+test('missing, copied, mismatched and corrupt installation state cannot send a request', async t => {
+  const h = fixture(t);
+  await pairWindows(api, h.prompt, h.transport, h.provider);
+  const status = () => windowsStatus(api, h.transport, h.provider);
+  const copy = join(h.root, 'copied');
+  cpSync(h.folder, copy, { recursive: true });
+  process.env.LISTER_CONFIG_DIR = copy;
+  assert.match(await status(), /^❌/);
+  assert.match(await forgetWindows(api, async () => true, h.provider), /^❌/);
+  assert.equal(readFileSync(join(copy, 'windows-skill.id'), 'utf8'), h.state.id);
+  assert.equal(h.credentials.size, 1);
+  process.env.LISTER_CONFIG_DIR = h.folder;
+  const [target] = h.credentials.keys();
+  assert.match(target, /^MyLister-Skill-Staging-[0-9a-f]{64}$/);
+  h.credentials.clear();
+  assert.match(await status(), /^❌/);
+  h.credentials.set(target, h.key);
+  writeFileSync(h.marker, '0'.repeat(64));
+  const wrongEntry = async () => () => ({ getPassword: async () => h.key,
+    setPassword: async () => {}, deleteCredential: async () => false });
+  assert.match(await windowsStatus(api, h.transport, wrongEntry), /^❌/);
+  writeFileSync(h.marker, '../other');
+  assert.match(await status(), /^❌/);
+  writeFileSync(h.marker, h.state.id);
+  rmSync(join(h.folder, 'signing-identities'), { recursive: true });
+  assert.match(await status(), /original installation/);
+  assert.equal(h.state.requests, 1);
+});
+
+test('wrong host, ambiguous secrets and unverified approvals never save a key', async t => {
+  const h = fixture(t);
+  for (const url of [PRODUCTION_BASE_URL, 'https://other.invalid']) {
+    assert.match(await pairWindows(url, h.prompt, h.transport, h.provider), /^❌/);
+  }
+  for (const name of ['LISTER_ENVIRONMENT', 'LISTER_SKILL_STORAGE', 'LISTER_STAGING_BASE_URL',
+    'LISTER_STAGING_URL', 'LISTER_BASE_URL', 'LISTER_STAGING_API_KEY', 'LISTER_API_KEY', 'LISTER_CONFIG_DIR']) {
+    const old = process.env[name];
+    process.env[name] = 'conflict';
+    assert.match(await pairWindows(api, h.prompt, h.transport, h.provider), /^❌/);
+    if (old === undefined) delete process.env[name];
+    else process.env[name] = old;
+  }
+  assert.equal(h.state.prompts, 0);
+  if (process.platform === 'win32') {
+    process.env.LISTER_CONFIG_DIR = 'C:\\';
+    assert.match(await pairWindows(api, h.prompt, h.transport, h.provider), /^❌/);
+    assert.equal(h.state.prompts, 0);
+    process.env.LISTER_CONFIG_DIR = h.folder;
+  }
+  assert.match(await pairWindows(api, async () => '', h.transport, h.provider), /cancelled/);
+  h.state.revoked = true;
+  assert.match(await pairWindows(api, h.prompt, h.transport, h.provider), /^❌/);
+  assert.equal(h.credentials.size, 0);
+  assert.deepEqual(readdirSync(h.folder), []);
+});
+
+test('a failed store write is cleaned up without leaking the key or native error', async t => {
+  const h = fixture(t);
+  const store = await h.provider();
+  const failed = async () => (target: string) => {
+    const entry = store(target);
+    return { ...entry, async setPassword(key: string) {
+      await entry.setPassword(key);
+      throw new Error('native ' + key);
+    } };
+  };
+  const result = await pairWindows(api, h.prompt, h.transport, failed);
+  assert.match(result, /Revoke the issued key/);
+  assert.ok(!result.includes(h.key) && !result.includes('native'));
+  assert.equal(h.credentials.size, 0);
+  assert.deepEqual(readdirSync(h.folder), ['signing-identities']);
+});
+
+test('terminal operations require a TTY, chat can only check status and never falls back to another key', async t => {
+  fixture(t);
+  const mod = new URL('./index.js', import.meta.url).href;
+  for (const verb of ['pair', 'forget']) {
+    const res = spawnSync(process.execPath, ['dist/index.js', verb, 'skill'], { encoding: 'utf8', input: '' });
+    assert.equal(res.status, 1);
+    assert.match(res.stdout, /interactive local terminal/);
+  }
+  const code = `
+    globalThis.fetch = () => { process.exit(9) };
+    const { handleCommand } = await import(${JSON.stringify(mod)});
+    for (const text of ['pair skill','forget skill','show connection status','get priority items','setup encryption']) {
+      console.log(await handleCommand(text));
+    }`;
+  const run = () => execFileSync(process.execPath, ['--input-type=module', '--eval', code], { encoding: 'utf8' });
+  assert.equal(run().match(/lists stay locked/g)?.length, 2);
+  process.env.LISTER_STAGING_API_KEY = 'conflicting-host-key';
+  const output = run();
+  assert.equal(output.match(/conflicting Skill storage/g)?.length, 3);
+  assert.ok(!output.includes('conflicting-host-key'));
+});
+
+test('Windows Credential Manager can reopen one synthetic connection after process restart', {
+  skip: process.platform !== 'win32' || process.env.MYLISTER_TEST_WINDOWS_STORE !== '1',
+}, async t => {
+  const h = fixture(t);
+  let paired = false;
+  try {
+    const result = await pairWindows(api, h.prompt, h.transport);
+    paired = result.includes('Windows Credential Manager saved');
+    assert.ok(paired, 'Windows did not confirm storage for the synthetic installation');
+    const script = `
+      let requests = 0;
+      globalThis.fetch = async (url, init) => {
+        if (url !== ${JSON.stringify(api + '/v1/integrations/skill/context')} || !init.headers.dpop) process.exit(2);
+        requests++;
+        return Response.json(${JSON.stringify(h.grant())});
+      };
+      const { handleCommand } = await import('./dist/index.js');
+      const text = await handleCommand('Am I connected?');
+      if (!text.includes('connection verified') || requests !== 1 || text.includes('mls2_')) process.exit(3);
+    `;
+    const child = spawnSync(process.execPath, ['--input-type=module', '--eval', script], {
+      env: process.env, timeout: 15000, windowsHide: true,
+    });
+    assert.equal(child.status, 0);
+    assert.equal(h.state.prompts, 1);
+    assert.equal(process.env.LISTER_STAGING_API_KEY, undefined);
+  } finally {
+    if (paired) {
+      assert.match(await forgetWindows(api, async id => id === h.state.id), /^✅/);
+      assert.match(await windowsStatus(api, h.transport), /No saved Skill/);
+    }
+  }
+});

@@ -21,7 +21,8 @@ import { createSkillFetch } from './encrypted-client.js';
 import { loadIdentity, loadOrCreateIdentity } from './identity.js';
 import { INTEGRATION_LOCKED, integrationStatus, isIntegrationKey } from './integration.js';
 import { PAIRED_LOCKED, skillStatus } from './skill-pairing.js';
-import { pairInTerminal } from './pairing-terminal.js';
+import { pairInTerminal, forgetInTerminal } from './pairing-terminal.js';
+import { windowsStatus } from './windows-pairing.js';
 
 const fetch = createSkillFetch(nodeFetch);
 const initial = initialConfiguration();
@@ -1858,7 +1859,15 @@ export async function handleCommand(input: string): Promise<string> {
     return '❌ Keep integration keys out of commands and chat. Rotate any exposed key and set LISTER_STAGING_API_KEY in the host’s secret settings.';
   }
   if (/^pair skill$/i.test(input.trim())) return 'Run "node dist/index.js pair skill" in a private local terminal. Keep the key out of chat.';
+  if (/^forget skill$/i.test(input.trim())) return 'Run "node dist/index.js forget skill" in your own Windows terminal to remove the saved key.';
   const parsed = parseIntent(input);
+  if (process.env.LISTER_SKILL_STORAGE) {
+    if (runtimeApiKey || process.env.LISTER_SKILL_STORAGE !== 'windows') {
+      return '❌ Resolve conflicting Skill storage or key settings before continuing.';
+    }
+    if (parsed.intent === 'connection_status') return windowsStatus(runtimeBaseUrl);
+    return `🔒 ${PAIRED_LOCKED}`;
+  }
   if (isIntegrationKey(runtimeApiKey) && parsed.intent !== 'set_api_environment') {
     if (/^mls2_/i.test(runtimeApiKey)) {
       if (parsed.intent === 'connection_status') return skillStatus(runtimeBaseUrl, runtimeApiKey);
@@ -2455,8 +2464,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     process.exit(1);
   }
 
-  if (/^pair skill$/i.test(input.trim())) {
-    pairInTerminal(runtimeBaseUrl).then(result => {
+  if (/^(pair|forget) skill$/i.test(input.trim())) {
+    const action = /^forget/i.test(input.trim()) ? forgetInTerminal : pairInTerminal;
+    action(runtimeBaseUrl).then(result => {
       console.log(result);
       if (!result.startsWith('✅')) process.exitCode = 1;
     }).catch(() => { console.error('Pairing could not be completed.'); process.exitCode = 1; });
