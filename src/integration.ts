@@ -9,7 +9,8 @@ export function isIntegrationKey(value: string): boolean {
 }
 
 export const INTEGRATION_LOCKED = 'This staging preview checks the connection only. Encrypted lists stay locked. Run "show connection status" to check the key.';
-export const SELECTED_HELP = 'Use "show selected tasks" or "show connection status" to check approved features. Changes need explicit commands and permission.';
+export const SELECTED_HELP = 'Use "show connection status" to check approved features. Changes need explicit commands and permission.';
+const ADD_ONLY = 'This key can only add tasks to one approved list. It cannot show tasks, priorities or history, or complete tasks.';
 const NO_PRIORITIES = 'Priority access is unavailable with this key. Only newly approved keys can show priorities on standard lists. Project lists are excluded.';
 const OUTSIDE_SELECTION = '❌ This list is outside the key’s selection.';
 const UNCONFIRMED = '❌ The change could not be confirmed. No retry was made. Check MyLister before trying again.';
@@ -37,18 +38,18 @@ export function describeConnection(value: unknown): { verified: boolean; message
   return { verified, message };
 }
 
-function validateConnection(value: unknown, readable: boolean) {
+function validateConnection(value: unknown, taskKey: boolean) {
   const invalid = rejected(INVALID_CONTEXT);
   if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid;
   const { id, listIds, permissions, expiresAt, contentReady, taskActions } = value as Record<string, unknown>;
   const hasActions = Object.hasOwn(value, 'taskActions');
-  if (hasActions && (!readable || taskActions !== true)) return invalid;
+  if (hasActions && (!taskKey || taskActions !== true)) return invalid;
   if (!Array.isArray(permissions)) return invalid;
   const choice = choices.find(([actions]) => actions.length === permissions.length &&
     actions.every((action, index) => action === permissions[index]));
   if (!choice) return invalid;
-  if (readable && (permissions[0] !== 'read' || (!hasActions && permissions.length !== 1))) return invalid;
-  if (Object.keys(value).length !== (hasActions ? 6 : 5) || contentReady !== readable || !isId(id) ||
+  if (taskKey && !hasActions && (permissions.length !== 1 || permissions[0] !== 'read')) return invalid;
+  if (Object.keys(value).length !== (hasActions ? 6 : 5) || contentReady !== taskKey || !isId(id) ||
       !Array.isArray(listIds) || !listIds.length || listIds.length > 20 || !listIds.every(isId) ||
       new Set(listIds).size !== listIds.length ||
       typeof expiresAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(expiresAt) ||
@@ -58,20 +59,23 @@ function validateConnection(value: unknown, readable: boolean) {
   if (expiry.getTime() <= Date.now()) return rejected(INVALID_KEY);
 
   const [actions, access] = choice;
+  const canRead = taskKey && actions[0] === 'read';
+  if (taskKey && !canRead && listIds.length !== 1) return invalid;
   const canAdd = hasActions && permissions.includes('add');
-  const canComplete = hasActions && permissions.includes('complete');
+  const canComplete = canRead && hasActions && permissions.includes('complete');
   const message = [
     '✅ Staging connection verified.',
     `Selected permissions: ${access} on ${listIds.length} ${listIds.length === 1 ? 'list' : 'lists'}.`,
-    ...(actions[0] === 'add' ? ['Existing tasks cannot be viewed or changed.'] : []),
+    ...(actions[0] === 'add' ? [taskKey ? ADD_ONLY : 'Existing tasks cannot be viewed or changed.'] : []),
     `Expires: ${expiry.toISOString()}`,
-    readable ? 'Run "show selected tasks".' : 'Encrypted lists are still locked. This preview verifies the key only.',
-    ...(readable ? [hasActions
+    ...(!taskKey ? ['Encrypted lists are still locked. This preview verifies the key only.']
+      : canRead ? ['Run "show selected tasks".'] : ['Use "add selected task: <text>".']),
+    ...(canRead ? [hasActions
       ? 'Priority access is enabled. Run "show my priorities" for standard lists only. Project lists are excluded.'
       : NO_PRIORITIES] : []),
     ...(canAdd || canComplete ? ['Approved list IDs: ' + listIds.join(', ')] : []),
   ].join('\n');
-  return { verified: true as const, message, listIds, expiry, canAdd, canComplete, canPrioritize: hasActions };
+  return { verified: true as const, message, listIds, expiry, canAdd, canComplete, canRead, canPrioritize: canRead && hasActions };
 }
 
 type Page = 'tasks' | 'priorities';
@@ -114,13 +118,13 @@ async function requestIntegration(key: string, transport: typeof nodeFetch, requ
 
 async function checkIntegration(baseUrl: string, key: string, transport: typeof nodeFetch) {
   if (baseUrl !== STAGING_BASE_URL) return rejected(WRONG_HOST);
-  const readable = key.startsWith('mlr2_');
-  if (readable) {
+  const taskKey = key.startsWith('mlr2_');
+  if (taskKey) {
     try { decodeBase64Url(key.slice(5), 32).fill(0); }
     catch { return rejected(INVALID_KEY); }
   } else if (!/^mli2_[A-Za-z0-9_-]{43}$/.test(key)) return rejected(INVALID_KEY);
   const result = await requestIntegration(key, transport);
-  return 'data' in result ? validateConnection(result.data, readable) : result;
+  return 'data' in result ? validateConnection(result.data, taskKey) : result;
 }
 
 export async function integrationStatus(baseUrl: string, key: string, transport = nodeFetch): Promise<string> {
@@ -165,6 +169,7 @@ function quoteTask(text: string): string {
 type Grant = Extract<Awaited<ReturnType<typeof checkIntegration>>, { verified: true }>;
 
 async function loadPage(key: string, transport: typeof nodeFetch, grant: Grant, listId: string, kind: Page) {
+  if (!grant.canRead) return rejected('❌ ' + ADD_ONLY);
   if (!grant.listIds.includes(listId)) return rejected(OUTSIDE_SELECTION);
   if (kind === 'priorities' && !grant.canPrioritize) return rejected('❌ ' + NO_PRIORITIES);
   if (Date.now() >= grant.expiry.getTime()) return rejected(INVALID_KEY);

@@ -136,6 +136,44 @@ test('one saved scoped key supports a priority view and one explicit add without
   assert.deepEqual(readdirSync(h.folder), ['windows-skill.id']);
 });
 
+test('Windows refuses invalid add-only scopes and rechecks the saved destination before every command', async t => {
+  const h = fixture(t);
+  const key = 'mlr2_' + randomBytes(32).toString('base64url');
+  const { installationId, ...grant } = h.grant();
+  const listId = grant.listIds[0], id = '1'.repeat(24);
+  const prefix = api + '/v1/integrations/';
+  const destination = prefix + 'lists/' + listId + '/tasks';
+  const requests: string[] = [];
+  let listIds = [listId, 'd'.repeat(24)];
+  const transport = async (url: unknown, init?: ApiInit) => {
+    requests.push(init?.method + ' ' + url);
+    assert.ok(new ApiHeaders(init?.headers).get('x-api-key') === key);
+    const data = url === prefix + 'context' ? { ...grant, listIds, contentReady: true, taskActions: true, permissions: ['add'] }
+      : url === destination ? { listId, id, added: true } : null;
+    return new ApiResponse(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
+  };
+  const connect = () => connectWindows(api, async () => key, transport, h.provider);
+  assert.match(await connect(), /^❌/);
+  assert.equal(h.credentials.size, 0);
+  assert.deepEqual(readdirSync(h.folder), []);
+  listIds = [listId];
+  assert.match(await connect(), /Windows Credential Manager saved/);
+  const status = await windowsStatus(api, h.transport, h.provider, transport);
+  assert.match(status, /add only on 1 list/);
+  assert.doesNotMatch(status, /show selected tasks|show my priorities/);
+  const command = (input: string) => windowsSelectedCommand(api, input, transport, h.provider);
+  assert.match(await command('add selected task: Synthetic'), /added/);
+  assert.match(await windowsTasks(api, listId, transport, h.provider), /can only add/);
+  assert.match(await command('show my priorities'), /can only add/);
+  assert.match(await command('complete selected task ' + id + ' in ' + listId + ' revision 0'), /does not allow/);
+  listIds = [listId, 'd'.repeat(24)];
+  assert.match(await command('add selected task: Synthetic'), /^❌/);
+  assert.deepEqual(requests.filter(path => path !== 'GET ' + prefix + 'context'), ['POST ' + destination]);
+  assert.equal(h.state.writes, 1);
+  assert.deepEqual(readdirSync(h.folder), ['windows-skill.id']);
+  assert.ok(!readFileSync(h.marker).includes(key));
+});
+
 test('one reusable paste works across independent folders without pairing or a signing identity', async t => {
   const { h, key, connect, status } = reusable(t);
   const result = await connect();

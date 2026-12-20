@@ -74,7 +74,7 @@ test('malformed, wrong-host and other credentials cannot reach task or legacy ro
   assert.deepEqual(h.paths, []);
 });
 
-test('selected keys require canonical grants including read, other preview keys remain locked', async () => {
+test('five-field selected task keys require read only, other preview keys remain locked', async () => {
   for (const bad of [{ permissions: ['add', 'read'] }, { permissions: ['add'] }, { contentReady: false },
     { listIds: [] }, { listIds: [first, first] }, { listIds: [first, '../'] }, { extra: true },
     { expiresAt: '2000-01-01T00:00:00Z' }]) {
@@ -87,6 +87,7 @@ test('selected keys require canonical grants including read, other preview keys 
 
 const priorities = { ...context, taskActions: true };
 const editable = { ...priorities, listIds: [first], permissions: ['read', 'add', 'complete'] };
+const addOnly = { ...editable, permissions: ['add'] };
 const task = { ...page.tasks[0], revision: 0, status: 'new' };
 const revisionPage = { ...page, tasks: [task] };
 const added = { listId: first, id: task.id, added: true };
@@ -132,6 +133,58 @@ test('only an exact true approval marker permits priorities or changes, includin
   }
   const checkOnly = key.replace('mlr2_', 'mli2_');
   assert.match(await integrationStatus(api, checkOnly, async () => json({ ...priorities, contentReady: false })), /^❌/);
+});
+
+test('add-only permits one approved destination, returns a receipt and blocks all read and completion routes', async () => {
+  const status = await integrationStatus(api, key, mock(addOnly).transport);
+  assert.match(status, /add only on 1 list/);
+  assert.match(status, /add selected task: <text>/);
+  assert.match(status, /cannot show tasks, priorities or history/);
+  assert.doesNotMatch(status, /show selected tasks|show my priorities|Priority access is enabled|read/i);
+  for (const input of [add + 'Private text', 'add selected task to ' + first + ': Private text']) {
+    const h = commands(addOnly, added);
+    const result = await h.run(input);
+    assert.match(result, /^✅ Task .* added/);
+    assert.ok(!result.includes('Private text') && !result.includes(key));
+    assert.deepEqual(h.calls.map(c => c.init?.method + ' ' + c.url),
+      ['GET ' + endpoint + 'context', 'POST ' + endpoint + 'lists/' + first + '/tasks']);
+    const body = JSON.parse(String(h.writes()[0].init?.body));
+    assert.deepEqual(body, { content: 'Private text', requestId: body.requestId });
+    assert.ok(body.requestId);
+  }
+  for (const input of ['show selected tasks', 'read selected tasks for ' + first, 'show my priorities',
+    'read my priorities for ' + first, complete + '0', complete + '0 from priorities',
+    'add selected task to ' + second + ': Private text']) {
+    const h = commands(addOnly, page);
+    assert.match(await h.run(input), /^❌/);
+    assert.deepEqual(h.calls.map(c => c.url), [endpoint + 'context']);
+  }
+  for (const kind of ['tasks', 'priorities'] as const) {
+    const h = mock(addOnly, page);
+    assert.match(await readSelectedTasks(api, key, h.transport, first, kind), /can only add/);
+    assert.deepEqual(h.paths, [endpoint + 'context']);
+  }
+  const blocked = commands();
+  for (const input of ['show history', 'list tasks', 'remove last task', 'complete previous task', 'setup encryption']) {
+    assert.match(await blocked.run(input), /^🔒/);
+  }
+  assert.deepEqual(blocked.calls, []);
+});
+
+test('add-only context must have exactly one valid list, both true flags and no extra actions or fields', async () => {
+  for (const bad of [{ listIds: [] }, { listIds: [first, second] }, { listIds: [first, first] }, { listIds: ['../'] },
+    { listIds: first }, { permissions: ['add', 'complete'] }, { permissions: ['add', 'read'] }, { permissions: ['add', 'add'] },
+    { taskActions: undefined }, { taskActions: false }, { taskActions: 1 }, { taskActions: 'true' },
+    { contentReady: false }, { contentReady: 1 }, { extra: true }, { expiresAt: '2020-01-01T00:00:00Z' }]) {
+    const h = commands({ ...addOnly, ...bad }, added);
+    assert.match(await h.run('add selected task to ' + first + ': A'), /^❌/);
+    assert.deepEqual(h.calls.map(c => c.url), [endpoint + 'context']);
+  }
+  const h = commands(addOnly, { ...added, content: 'Private text' });
+  const result = await h.run(add + 'Private text');
+  assert.match(result, /No retry/);
+  assert.ok(!result.includes('Private text'));
+  assert.equal(h.writes().length, 1);
 });
 
 test('priorities respect scope, empty project pages and server denial', async () => {
@@ -301,7 +354,7 @@ test('Skill commands never enroll, change environment or write through legacy co
     'show selected tasks for ../lists', 'switch to production', 'show selected tasks ' + key]) {
     const result = await handleCommand(input);
     assert.ok(!result.includes(key));
-    assert.match(result, /read-only|Use "show selected tasks"|Rotate/);
+    assert.match(result, /Use "show connection status"|Rotate/);
   }
   assert.deepEqual(paths, []);
   for (const input of ['show selected tasks', 'read selected tasks for ' + first, 'am I connected?', 'show my priorities',
