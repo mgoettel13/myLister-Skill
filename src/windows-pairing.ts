@@ -3,7 +3,7 @@ import nodeFetch from 'node-fetch';
 import { lstat, mkdir, open, realpath, unlink } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { configurationDirectory, STAGING_BASE_URL } from './configuration.js';
-import { connectWithKey, integrationStatus } from './integration.js';
+import { connectWithKey, integrationStatus, readSelectedTasks } from './integration.js';
 import { pairSkill, skillStatus, type ApprovalPrompt, type Transport } from './skill-pairing.js';
 
 // A credential for this preview never enters the general API client or process environment.
@@ -83,7 +83,7 @@ async function storageId(marker: string): Promise<string | undefined> {
     const data = Buffer.alloc(status.size + 1);
     if ((await file.read(data)).bytesRead !== status.size) throw new Error();
     const id = data.subarray(0, status.size).toString('utf8');
-    if (!/^(?:api-)?[0-9a-f]{64}$/.test(id)) throw new Error();
+    if (!/^(?:(?:api|rdr)-)?[0-9a-f]{64}$/.test(id)) throw new Error();
     return id;
   } finally { await file.close(); }
 }
@@ -101,7 +101,8 @@ export async function pairWindows(baseUrl: string, prompt: ApprovalPrompt, trans
 export async function connectWindows(baseUrl: string, prompt: () => Promise<string>, transport = nodeFetch,
                                      provider: Provider = nativeProvider): Promise<string> {
   return saveWindowsConnection(baseUrl, provider, remember =>
-    connectWithKey(baseUrl, prompt, transport, key => remember(key, 'api-' + randomBytes(32).toString('hex'))));
+    connectWithKey(baseUrl, prompt, transport, key => remember(key,
+      (key.startsWith('mlr2_') ? 'rdr-' : 'api-') + randomBytes(32).toString('hex'))));
 }
 
 async function saveWindowsConnection(baseUrl: string, provider: Provider,
@@ -137,6 +138,16 @@ async function saveWindowsConnection(baseUrl: string, provider: Provider,
 
 export async function windowsStatus(baseUrl: string, transport: Transport = fetch,
                                     provider: Provider = nativeProvider, apiTransport = nodeFetch): Promise<string> {
+  return windowsRequest(baseUrl, provider, apiTransport, { transport });
+}
+
+export async function windowsTasks(baseUrl: string, listId?: string, apiTransport = nodeFetch,
+                                   provider: Provider = nativeProvider): Promise<string> {
+  return windowsRequest(baseUrl, provider, apiTransport, { listId });
+}
+
+async function windowsRequest(baseUrl: string, provider: Provider, apiTransport: typeof nodeFetch,
+                              request: { transport: Transport } | { listId?: string }): Promise<string> {
   if (!allowed(baseUrl)) return unavailable;
   try {
     const { directory, marker } = await location(false);
@@ -144,9 +155,14 @@ export async function windowsStatus(baseUrl: string, transport: Transport = fetc
     if (!id) return missing;
     const key = await entry(await provider(), directory, id).getPassword();
     if (!key) return invalid;
-    if (id.startsWith('api-')) return await integrationStatus(baseUrl, key, apiTransport);
+    if (id.startsWith('rdr-') && key.startsWith('mlr2_')) return 'transport' in request
+      ? await integrationStatus(baseUrl, key, apiTransport)
+      : await readSelectedTasks(baseUrl, key, apiTransport, request.listId);
+    if (!('transport' in request)) return '❌ Reading selected tasks requires a reusable task preview key.';
+    if (id.startsWith('api-') && key.startsWith('mli2_')) return await integrationStatus(baseUrl, key, apiTransport);
+    if (id.includes('-')) return invalid;
     if (!keyPattern.test(key)) return invalid;
-    return await skillStatus(baseUrl, key, transport, id);
+    return await skillStatus(baseUrl, key, request.transport, id);
   } catch { return invalid; }
 }
 

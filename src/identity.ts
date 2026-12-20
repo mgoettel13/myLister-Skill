@@ -49,7 +49,7 @@ function location(baseUrl: string, apiKey: string, signing = false): IdentityLoc
     || /[\u0000-\u001f\u007f]/.test(apiKey)) throw new IdentityStorageError();
   const normalizedBase = validateBaseUrl(baseUrl);
   if (signing ? normalizedBase !== STAGING_BASE_URL || !/^mls2_[A-Za-z0-9_-]{43}$/.test(apiKey)
-    : /(?:^|[\s,"'])mls2_/i.test(apiKey)) throw new IdentityStorageError();
+    : /(?:^|[\s,"'])ml[rs]2_/i.test(apiKey)) throw new IdentityStorageError();
   const apiKeyHash = createHash('sha256').update(apiKey, 'utf8').digest('hex');
   const scopeHash = createHash('sha256').update(JSON.stringify([normalizedBase, apiKeyHash]), 'utf8').digest('hex');
   const directory = join(resolve(configurationDirectory()), signing ? 'signing-identities' : 'identities');

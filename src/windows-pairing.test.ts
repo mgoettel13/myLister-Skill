@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test';
 import { Headers as ApiHeaders, Response as ApiResponse, type RequestInit as ApiInit } from 'node-fetch';
 import { PRODUCTION_BASE_URL, STAGING_BASE_URL as api } from './configuration.js';
 import { connectWithKey } from './integration.js';
-import { connectWindows, forgetWindows, pairWindows, windowsStatus } from './windows-pairing.js';
+import { connectWindows, forgetWindows, pairWindows, windowsStatus, windowsTasks } from './windows-pairing.js';
 
 function fixture(t: TestContext) {
   const saved = process.env;
@@ -72,6 +72,39 @@ function reusable(t: TestContext) {
   const status = () => windowsStatus(api, h.transport, h.provider, transport);
   return { h, key, prompt, transport, connect, status };
 }
+
+test('Windows remembers a readable key once, rechecks before every read and keeps status-only storage separate', async t => {
+  const h = fixture(t);
+  const key = 'mlr2_' + randomBytes(32).toString('base64url');
+  const prompt = async () => { h.state.prompts++; return key; };
+  const { installationId, ...grant } = h.grant();
+  const listId = grant.listIds[0];
+  const transport = async (url: unknown, init?: ApiInit) => {
+    h.state.requests++;
+    assert.ok(new ApiHeaders(init?.headers).get('x-api-key') === key);
+    const data = url === api + '/v1/integrations/context' ? { ...grant, contentReady: true } :
+      url === api + '/v1/integrations/lists/' + listId + '/tasks' ?
+        { listId, tasks: [{ id: '1'.repeat(24), content: 'Synthetic task' }], hasMore: false } : null;
+    return new ApiResponse(JSON.stringify(data), {
+      status: h.state.revoked ? 401 : 200, headers: { 'Content-Type': 'application/json' },
+    });
+  };
+  const read = () => windowsTasks(api, undefined, transport, h.provider);
+  const status = () => windowsStatus(api, h.transport, h.provider, transport);
+  assert.match(await connectWindows(api, prompt, transport, h.provider), /Windows Credential Manager saved/);
+  assert.match(readFileSync(h.marker, 'utf8'), /^rdr-[0-9a-f]{64}$/);
+  assert.deepEqual(readdirSync(h.folder), ['windows-skill.id']);
+  assert.match(await status(), /show selected tasks/);
+  assert.match(await read(), /Synthetic task/);
+  h.state.revoked = true;
+  assert.match(await read(), /revoked/);
+  h.credentials.set([...h.credentials.keys()][0], key.replace('mlr2_', 'mli2_'));
+  assert.match(await status(), /^❌/);
+  assert.match(await read(), /^❌/);
+  assert.equal(h.state.requests, 5);
+  assert.equal(h.state.prompts, 1);
+  assert.equal(h.state.writes, 1);
+});
 
 test('one reusable paste works across independent folders without pairing or a signing identity', async t => {
   const { h, key, connect, status } = reusable(t);

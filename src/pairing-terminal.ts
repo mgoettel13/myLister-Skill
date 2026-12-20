@@ -81,7 +81,7 @@ export async function forgetInTerminal(baseUrl: string): Promise<string> {
   return forgetWindows(baseUrl, async id => {
     const terminal = createInterface({ input: process.stdin, output: process.stdout });
     try {
-      const label = id.startsWith('api-') ? 'reusable key in this Windows profile' : 'Windows key for installation ' + id.slice(0, 8);
+      const label = id.includes('-') ? 'reusable key in this Windows profile' : 'Windows key for installation ' + id.slice(0, 8);
       const answer = await terminal.question('Forget the saved ' + label
         + '? This leaves the key active in MyLister. Type FORGET to confirm: ', { signal: AbortSignal.timeout(60000) });
       return answer === 'FORGET';
