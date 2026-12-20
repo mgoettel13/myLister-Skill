@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test';
 import { Headers as ApiHeaders, Response as ApiResponse, type RequestInit as ApiInit } from 'node-fetch';
 import { PRODUCTION_BASE_URL, STAGING_BASE_URL as api } from './configuration.js';
 import { connectWithKey } from './integration.js';
-import { connectWindows, forgetWindows, pairWindows, windowsStatus, windowsTasks } from './windows-pairing.js';
+import { connectWindows, forgetWindows, pairWindows, windowsSelectedCommand, windowsStatus, windowsTasks } from './windows-pairing.js';
 
 function fixture(t: TestContext) {
   const saved = process.env;
@@ -96,14 +96,44 @@ test('Windows remembers a readable key once, rechecks before every read and keep
   assert.deepEqual(readdirSync(h.folder), ['windows-skill.id']);
   assert.match(await status(), /show selected tasks/);
   assert.match(await read(), /Synthetic task/);
+  assert.match(await windowsSelectedCommand(api, 'add selected task: test', transport, h.provider), /does not allow/);
   h.state.revoked = true;
   assert.match(await read(), /revoked/);
   h.credentials.set([...h.credentials.keys()][0], key.replace('mlr2_', 'mli2_'));
   assert.match(await status(), /^❌/);
   assert.match(await read(), /^❌/);
-  assert.equal(h.state.requests, 5);
+  assert.equal(h.state.requests, 6);
   assert.equal(h.state.prompts, 1);
   assert.equal(h.state.writes, 1);
+});
+
+test('one saved scoped key supports a priority view and one explicit add without further prompts or storage changes', async t => {
+  const h = fixture(t);
+  const key = 'mlr2_' + randomBytes(32).toString('base64url');
+  const { installationId, ...grant } = h.grant();
+  const listId = grant.listIds[0];
+  const id = '1'.repeat(24);
+  const prefix = api + '/v1/integrations/';
+  const list = prefix + 'lists/' + listId + '/';
+  const requests: string[] = [];
+  const transport = async (url: unknown, init?: ApiInit) => {
+    assert.ok(new ApiHeaders(init?.headers).get('x-api-key') === key);
+    requests.push(init?.method + ' ' + url);
+    const data = url === prefix + 'context' ? { ...grant, contentReady: true, taskActions: true, permissions: ['read', 'add'] }
+      : url === list + 'priorities' ? { listId, tasks: [{ id, content: 'Synthetic priority' }], hasMore: false }
+      : url === list + 'tasks' ? { listId, id, added: true } : null;
+    return new ApiResponse(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
+  };
+  const result = await connectWindows(api, async () => { h.state.prompts++; return key; }, transport, h.provider);
+  assert.match(result, /Windows Credential Manager saved/);
+  const command = (input: string) => windowsSelectedCommand(api, input, transport, h.provider);
+  assert.match(await command('show my priorities'), /Synthetic priority/);
+  assert.match(await command('add selected task: Sample'), /added/);
+  assert.deepEqual(requests, ['GET ' + prefix + 'context', 'GET ' + prefix + 'context', 'GET ' + list + 'priorities',
+    'GET ' + prefix + 'context', 'POST ' + list + 'tasks']);
+  assert.equal(h.state.prompts, 1);
+  assert.equal(h.state.writes, 1);
+  assert.deepEqual(readdirSync(h.folder), ['windows-skill.id']);
 });
 
 test('one reusable paste works across independent folders without pairing or a signing identity', async t => {

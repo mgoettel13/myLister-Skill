@@ -3,7 +3,7 @@ import nodeFetch from 'node-fetch';
 import { lstat, mkdir, open, realpath, unlink } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { configurationDirectory, STAGING_BASE_URL } from './configuration.js';
-import { connectWithKey, integrationStatus, readSelectedTasks } from './integration.js';
+import { connectWithKey, integrationStatus, selectedCommand } from './integration.js';
 import { pairSkill, skillStatus, type ApprovalPrompt, type Transport } from './skill-pairing.js';
 
 // A credential for this preview never enters the general API client or process environment.
@@ -143,11 +143,16 @@ export async function windowsStatus(baseUrl: string, transport: Transport = fetc
 
 export async function windowsTasks(baseUrl: string, listId?: string, apiTransport = nodeFetch,
                                    provider: Provider = nativeProvider): Promise<string> {
-  return windowsRequest(baseUrl, provider, apiTransport, { listId });
+  return windowsSelectedCommand(baseUrl, 'show selected tasks' + (listId === undefined ? '' : ' for ' + listId), apiTransport, provider);
+}
+
+export async function windowsSelectedCommand(baseUrl: string, input: string, apiTransport = nodeFetch,
+                                             provider: Provider = nativeProvider): Promise<string> {
+  return windowsRequest(baseUrl, provider, apiTransport, { input });
 }
 
 async function windowsRequest(baseUrl: string, provider: Provider, apiTransport: typeof nodeFetch,
-                              request: { transport: Transport } | { listId?: string }): Promise<string> {
+                              request: { transport: Transport } | { input: string }): Promise<string> {
   if (!allowed(baseUrl)) return unavailable;
   try {
     const { directory, marker } = await location(false);
@@ -157,8 +162,8 @@ async function windowsRequest(baseUrl: string, provider: Provider, apiTransport:
     if (!key) return invalid;
     if (id.startsWith('rdr-') && key.startsWith('mlr2_')) return 'transport' in request
       ? await integrationStatus(baseUrl, key, apiTransport)
-      : await readSelectedTasks(baseUrl, key, apiTransport, request.listId);
-    if (!('transport' in request)) return '❌ Reading selected tasks requires a reusable task preview key.';
+      : await selectedCommand(baseUrl, key, request.input, apiTransport);
+    if (!('transport' in request)) return '❌ This command needs a selected task key.';
     if (id.startsWith('api-') && key.startsWith('mli2_')) return await integrationStatus(baseUrl, key, apiTransport);
     if (id.includes('-')) return invalid;
     if (!keyPattern.test(key)) return invalid;

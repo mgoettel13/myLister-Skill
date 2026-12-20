@@ -19,10 +19,10 @@ import { configuredApiKey, configuredBaseUrl, environmentFor, initialConfigurati
 import type { ApiEnvironment } from './configuration.js';
 import { createSkillFetch } from './encrypted-client.js';
 import { loadIdentity, loadOrCreateIdentity } from './identity.js';
-import { INTEGRATION_LOCKED, READ_ONLY, integrationStatus, isIntegrationKey, readSelectedTasks } from './integration.js';
+import { INTEGRATION_LOCKED, SELECTED_HELP, integrationStatus, isIntegrationKey, selectedCommand } from './integration.js';
 import { PAIRED_LOCKED, skillStatus } from './skill-pairing.js';
 import { connectInTerminal, pairInTerminal, forgetInTerminal } from './pairing-terminal.js';
-import { windowsStatus, windowsTasks } from './windows-pairing.js';
+import { windowsStatus, windowsSelectedCommand } from './windows-pairing.js';
 
 const fetch = createSkillFetch(nodeFetch);
 const initial = initialConfiguration();
@@ -1861,21 +1861,21 @@ export async function handleCommand(input: string): Promise<string> {
   if (/^connect skill$/i.test(input.trim())) return 'Use the host’s private LISTER_STAGING_API_KEY setting or run "node dist/index.js connect skill" in a private local terminal. Keep the key out of chat.';
   if (/^pair skill$/i.test(input.trim())) return 'Run "node dist/index.js pair skill" in a private local terminal. Keep the key out of chat.';
   if (/^forget skill$/i.test(input.trim())) return 'Run "node dist/index.js forget skill" in your own Windows terminal to remove the saved key.';
-  const taskRequest = /^(?:show|read) selected tasks(?: for ([a-f0-9]{24}))?$/i.exec(input.trim());
-  if (!taskRequest && /^(?:show|read) selected tasks\b/i.test(input.trim())) return '❌ Use "show selected tasks" or "show selected tasks for <list ID>".';
-  const parsed = parseIntent(input);
+  const taskRequest = /^(?:(?:show|read) selected tasks|(?:add|complete) selected task)\b/i.test(input.trim());
+  const priorityRequest = /^(?:show|read) my priorities\b/i.test(input.trim());
   if (process.env.LISTER_SKILL_STORAGE) {
     if (runtimeApiKey || process.env.LISTER_SKILL_STORAGE !== 'windows') {
       return '❌ Resolve conflicting Skill storage or key settings before continuing.';
     }
-    if (taskRequest) return windowsTasks(runtimeBaseUrl, taskRequest[1]?.toLowerCase());
-    if (parsed.intent === 'connection_status') return windowsStatus(runtimeBaseUrl);
+    if (taskRequest || priorityRequest) return windowsSelectedCommand(runtimeBaseUrl, input);
+    if (parseIntent(input).intent === 'connection_status') return windowsStatus(runtimeBaseUrl);
     return '🔒 Unapproved lists stay locked. Run "show connection status" to check available actions.';
   }
-  if (taskRequest) return readSelectedTasks(runtimeBaseUrl, runtimeApiKey, undefined, taskRequest[1]?.toLowerCase());
+  if (taskRequest || (priorityRequest && /^mlr2_/i.test(runtimeApiKey))) return selectedCommand(runtimeBaseUrl, runtimeApiKey, input);
+  const parsed = parseIntent(input);
   if (/^mlr2_/i.test(runtimeApiKey)) {
     if (parsed.intent === 'connection_status') return integrationStatus(runtimeBaseUrl, runtimeApiKey);
-    return '🔒 ' + READ_ONLY;
+    return '🔒 ' + SELECTED_HELP;
   }
   if (isIntegrationKey(runtimeApiKey) && parsed.intent !== 'set_api_environment') {
     if (/^mls2_/i.test(runtimeApiKey)) {
@@ -2470,6 +2470,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.log('  node dist/index.js switch to staging');
     console.log('  node dist/index.js connect skill');
     console.log('  node dist/index.js show selected tasks');
+    console.log('  node dist/index.js show my priorities');
     console.log('  node dist/index.js setup encryption');
     console.log('  node dist/index.js show connection status');
     process.exit(1);

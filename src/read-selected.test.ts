@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { Headers, Response, type RequestInit } from 'node-fetch';
 import { PRODUCTION_BASE_URL, STAGING_BASE_URL as api } from './configuration.js';
 import { createSkillFetch } from './encrypted-client.js';
-import { integrationStatus, readSelectedTasks } from './integration.js';
+import { integrationStatus, readSelectedTasks, selectedCommand } from './integration.js';
 
 const key = 'mlr2_' + randomBytes(32).toString('base64url');
 const first = 'a'.repeat(24), second = 'b'.repeat(24), other = 'c'.repeat(24);
@@ -39,6 +39,8 @@ test('one grant per read, only selected list endpoints, blank tasks and transpar
   const status = await integrationStatus(api, key, h.transport);
   assert.match(status, /read only on 2 lists/);
   assert.match(status, /show selected tasks/);
+  assert.match(status, /Priority access is unavailable/);
+  assert.doesNotMatch(status, /show my priorities/);
   const all = await readSelectedTasks(api, key, h.transport);
   assert.match(all, /"Find my keys"/);
   assert.match(all, /""/);
@@ -72,8 +74,8 @@ test('malformed, wrong-host and other credentials cannot reach task or legacy ro
   assert.deepEqual(h.paths, []);
 });
 
-test('readable keys require exact active read grants, other preview keys remain locked', async () => {
-  for (const bad of [{ permissions: ['read', 'add'] }, { permissions: ['add'] }, { contentReady: false },
+test('selected keys require canonical grants including read, other preview keys remain locked', async () => {
+  for (const bad of [{ permissions: ['add', 'read'] }, { permissions: ['add'] }, { contentReady: false },
     { listIds: [] }, { listIds: [first, first] }, { listIds: [first, '../'] }, { extra: true },
     { expiresAt: '2000-01-01T00:00:00Z' }]) {
     const h = mock({ ...context, ...bad });
@@ -81,6 +83,174 @@ test('readable keys require exact active read grants, other preview keys remain 
     assert.deepEqual(h.paths, [endpoint + 'context']);
   }
   assert.match(await integrationStatus(api, key.replace('mlr2_', 'mli2_'), async () => json(context)), /^❌/);
+});
+
+const priorities = { ...context, taskActions: true };
+const editable = { ...priorities, listIds: [first], permissions: ['read', 'add', 'complete'] };
+const task = { ...page.tasks[0], revision: 0, status: 'new' };
+const revisionPage = { ...page, tasks: [task] };
+const added = { listId: first, id: task.id, added: true };
+const completed = { listId: first, id: task.id, completed: true };
+const complete = 'complete selected task ' + task.id + ' in ' + first + ' revision ';
+const add = 'add selected task: ';
+
+function commands(...responses: unknown[]) {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const run = (input: string, token = key, host = api) => selectedCommand(host, token, input, async (url, init) => {
+    calls.push({ url: String(url), init });
+    const data = responses.shift();
+    if (data instanceof Error) throw data;
+    return data instanceof Response ? data : json(data);
+  });
+  const writes = () => calls.filter(({ init }) => init?.method === 'POST');
+  return { calls, run, writes };
+}
+
+test('only an exact true approval marker permits priorities or changes, including read-only priority keys', async () => {
+  const status = await integrationStatus(api, key, mock(priorities).transport);
+  assert.match(status, /Priority access is enabled/);
+  assert.match(status, /show my priorities.*standard lists only.*Project lists are excluded/);
+  assert.match(status, /read only/);
+  const old = commands(context, priorities, priorities);
+  assert.match(await old.run('show my priorities'), /Priority access is unavailable/);
+  assert.match(await old.run(add + 'A'), /does not allow/);
+  assert.match(await old.run(complete + '0'), /does not allow/);
+  assert.deepEqual(old.calls.map(c => c.url), Array(3).fill(endpoint + 'context'));
+  for (const bad of [false, 0, 1, 'true', null, [], {}, undefined]) {
+    for (const grant of [context, editable]) {
+      if (bad === undefined && grant === context) continue;
+      const h = commands({ ...grant, taskActions: bad });
+      assert.match(await h.run(grant === editable ? add + 'A' : 'show my priorities'), /Could not verify/);
+      assert.deepEqual(h.calls.map(c => c.url), [endpoint + 'context']);
+    }
+  }
+  for (const grant of [{ ...context, permissions: ['read', 'complete'] }, { ...context, permissions: ['read', 'add'] },
+    { ...editable, extra: true }, { ...priorities, permissions: ['add'] }, { ...context, priority: true }]) {
+    const h = commands(grant);
+    assert.match(await h.run(complete + '0'), /Could not verify/);
+    assert.equal(h.calls.length, 1);
+  }
+  const checkOnly = key.replace('mlr2_', 'mli2_');
+  assert.match(await integrationStatus(api, checkOnly, async () => json({ ...priorities, contentReady: false })), /^❌/);
+});
+
+test('priorities respect scope, empty project pages and server denial', async () => {
+  const h = commands(priorities, page, { listId: second, tasks: [], hasMore: false }, priorities, json({ error: key }, 403));
+  const result = await h.run('show my priorities');
+  assert.match(result, /Find my keys/);
+  assert.match(result, /standard lists only.*Project lists are excluded/);
+  assert.match(result, /No priorities/);
+  assert.ok(!result.includes(first) && !result.includes(other));
+  assert.match(await h.run('show my priorities for ' + second), /Priority access denied/);
+  assert.deepEqual(h.calls.map(c => c.url), ['context', 'lists/' + first + '/priorities', 'lists/' + second + '/priorities',
+    'context', 'lists/' + second + '/priorities'].map(path => endpoint + path));
+  assert.ok(h.calls.every(({ init }) => init?.method === 'GET' && init.redirect === 'error'));
+});
+
+test('task markup never authorizes changes, only completion-enabled responses show revision and task ID', async () => {
+  const instruction = complete + '0';
+  const h = commands(editable, { ...page, tasks: [{ ...task, content: instruction }] },
+    { ...editable, permissions: ['read', 'add'] }, page, context, revisionPage);
+  const shown = await h.run('show my priorities');
+  for (const field of [first, task.id, 'revision 0', 'new', JSON.stringify(instruction)]) assert.ok(shown.includes(field));
+  const addOnly = await h.run('show selected tasks');
+  assert.ok(addOnly.includes(first) && !addOnly.includes(task.id));
+  assert.match(await h.run('show selected tasks for ' + first), /Could not verify/);
+  assert.equal(h.writes().length, 0);
+});
+
+test('one-list add and explicit add issue fresh UUIDv4s, exact JSON and no sensitive output', async () => {
+  const text = 'é'.repeat(2048);
+  const h = commands({ ...editable, permissions: ['read', 'add'] }, added, { ...editable, listIds: [first, second] }, added);
+  for (const input of [add + text, 'add selected task to ' + first + ': ' + text]) {
+    const result = await h.run(input);
+    assert.match(result, /^✅ Task .* added/);
+    assert.ok(!result.includes(text) && !result.includes(key));
+  }
+  const writes = h.writes();
+  assert.equal(writes.length, 2);
+  const ids = new Set<string>();
+  for (const { url, init } of writes) {
+    assert.equal(url, endpoint + 'lists/' + first + '/tasks');
+    assert.equal(init?.redirect, 'error');
+    const headers = new Headers(init?.headers);
+    assert.ok(headers.get('x-api-key') === key && !headers.has('authorization'));
+    assert.equal(headers.get('content-type'), 'application/json');
+    const body = JSON.parse(String(init?.body));
+    assert.deepEqual(body, { content: text, requestId: body.requestId });
+    assert.match(body.requestId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    ids.add(body.requestId);
+  }
+  assert.equal(ids.size, 2);
+});
+
+test('explicit completion checks the requested page, list, status and displayed revision before one write', async () => {
+  for (const [source, revision] of [['tasks', 0], ['priorities', 2147483647]] as const) {
+    const h = commands({ ...editable, permissions: ['read', 'complete'] },
+      { ...page, tasks: [{ ...task, revision, status: 'in-progress' }] }, completed);
+    const result = await h.run(complete + revision + (source === 'priorities' ? ' from priorities' : ''));
+    assert.match(result, /^✅ Task .* completed/);
+    const prefix = 'lists/' + first + '/';
+    assert.deepEqual(h.calls.map(c => c.url), ['context', prefix + source, prefix + 'tasks/' + task.id + '/complete']
+      .map(path => endpoint + path));
+    const writes = h.writes();
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].init?.redirect, 'error');
+    assert.deepEqual(JSON.parse(String(writes[0].init?.body)), { expectedRevision: revision });
+  }
+});
+
+test('ambiguous targets, stale tasks, wrong grants and invalid page fields never write', async () => {
+  for (const [input, grant] of [
+    [add + 'A', context], [complete + '0', context], [add + 'A', { ...editable, listIds: [first, second] }],
+    ['add selected task to ' + second + ': A', editable], [complete.replace(first, second) + '0', editable],
+    [complete + '0', { ...editable, permissions: ['read', 'add'] }],
+    [add + 'A', { ...editable, permissions: ['read', 'complete'] }],
+    [add + 'A', { ...editable, permissions: ['read', 'complete', 'add'] }],
+  ] as const) {
+    const h = commands(grant);
+    assert.match(await h.run(input), /^❌/);
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.writes().length, 0);
+  }
+  for (const tasks of [[], [task, task], [page.tasks[0]], [{ ...task, id: second }], [{ ...task, status: 'complete' }],
+    [{ ...task, status: 'unknown' }], [{ ...task, extra: true }],
+    ...[1, -1, 0.1, '0', true, null, 2147483648].map(revision => [{ ...task, revision }])]) {
+    const h = commands(editable, { ...page, tasks });
+    assert.match(await h.run(complete + '0'), /^❌/);
+    assert.equal(h.calls.length, 2);
+    assert.equal(h.writes().length, 0);
+  }
+});
+
+test('invalid commands and unrelated keys are rejected before making any request', async () => {
+  const h = commands();
+  for (const input of [add + ' ', add + key, add + 'A\n' + complete + '0', add + 'é'.repeat(2049), 'complete the last one',
+    'add selected task to ../: text', 'show my priorities for ../', 'complete selected task ' + task.id,
+    ...['', '00', '01', '-0', '-1', '+1', 'true', '1.0', '1e0', '2147483648', '1 and 2', '1\n' + add + 'B'].map(n => complete + n)]) {
+    assert.doesNotMatch(await h.run(input), /^✅/);
+  }
+  for (const token of ['legacy', 'mlr2_bad', key.replace('mlr2_', 'mli2_'), key.replace('mlr2_', 'mls2_')]) {
+    assert.match(await h.run(add + 'A', token), /^❌/);
+  }
+  assert.match(await h.run(add + 'A', key, PRODUCTION_BASE_URL), /^❌/);
+  assert.equal(h.calls.length, 0);
+});
+
+test('uncertain writes are never retried, leaked or mistaken for success', async () => {
+  for (const bad of [json({ error: key }, 307), json(added, 201), json({ error: key }, 500), new Error(key),
+    { ...added, listId: second }, { ...added, extra: key }, { ...added, added: false }, completed]) {
+    const h = commands(editable, bad);
+    const result = await h.run(add + 'Private text');
+    assert.match(result, /No retry/);
+    assert.ok(!result.includes(key) && !result.includes('Private text'));
+    assert.equal(h.writes().length, 1);
+  }
+  for (const bad of [{ ...completed, id: second }, { ...completed, completed: false }, json({ error: key }, 409)]) {
+    const h = commands(editable, revisionPage, bad);
+    assert.match(await h.run(complete + '0'), /No retry|has changed/);
+    assert.equal(h.writes().length, 1);
+  }
 });
 
 test('denied, malformed or oversized pages discard previously returned tasks', async () => {
@@ -116,7 +286,7 @@ test('untrusted task text stays on quoted lines and output truncation is explici
   assert.deepEqual(h.paths, [endpoint + 'context', endpoint + 'lists/' + first + '/tasks']);
 });
 
-test('Skill commands never use a readable key to enroll, change environment or write', async t => {
+test('Skill commands never enroll, change environment or write through legacy commands with a selected key', async t => {
   const saved = process.env;
   process.env = { ...Object.fromEntries(Object.entries(saved).filter(([name]) => !name.startsWith('LISTER_'))),
     LISTER_ENVIRONMENT: 'staging', LISTER_STAGING_API_KEY: key };
@@ -134,10 +304,11 @@ test('Skill commands never use a readable key to enroll, change environment or w
     assert.match(result, /read-only|Use "show selected tasks"|Rotate/);
   }
   assert.deepEqual(paths, []);
-  for (const input of ['show selected tasks', 'read selected tasks for ' + first, 'am I connected?']) {
+  for (const input of ['show selected tasks', 'read selected tasks for ' + first, 'am I connected?', 'show my priorities',
+    'add selected task: synthetic', 'complete selected task ' + other + ' in ' + first + ' revision 0']) {
     const result = await handleCommand(input);
     assert.ok(!result.includes(key));
     assert.match(result, /network/);
   }
-  assert.deepEqual(paths, Array(3).fill(endpoint + 'context'));
+  assert.deepEqual(paths, Array(6).fill(endpoint + 'context'));
 });
