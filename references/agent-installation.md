@@ -61,6 +61,10 @@ Run subsequent commands in the installed directory, or use the absolute path to 
 
 ## 3. Configure credentials privately
 
+**Staging preview for selected lists.** If the owner chooses **Settings → Integrations**, use the staging secret and environment settings below. Skip account-wide API key creation. After step 4, run `node dist/index.js show connection status` and stop. Report the list count, permissions and expiry only if verified. Encrypted content remains locked. This preview requires the default staging origin. Never switch to account-wide access in response to a denied connection.
+
+**Existing account-wide access**
+
 Have the user create a **new staging API key for this installation** in [MyLister staging](https://listerbeta.up.railway.app) → **Settings → API Keys**, with a recognizable name such as `Dot staging` or `OpenClaw staging`. Reuse that installation's existing key when updating it.
 
 The user enters the key through a private secret-entry facility or configures their existing secret manager/service launcher to inject it into the Node process as **`LISTER_STAGING_API_KEY`**. Do not ask them to paste it into chat. Do not put the value in command arguments, shell history, Git, screenshots, task reports, or skill instructions. This guide does not assume Dot provides a particular API-key settings panel.
@@ -106,7 +110,7 @@ Expected output has `environment: "staging"`, `baseUrl: "https://lister-api-publ
 
 If the key is absent, repair the secret delivery on the actual host/profile/container. Do not copy a production key into the staging variable. Keep `LISTER_ENVIRONMENT=staging` for this staging installation; it intentionally prevents accidental switches to production.
 
-## 5. Enroll and obtain the owner's approval
+## 5. Enroll account-wide keys and obtain the owner's approval
 
 ```sh
 node dist/index.js switch to staging

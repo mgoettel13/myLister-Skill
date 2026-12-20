@@ -18,7 +18,13 @@ npm ci
 
 The prepare script builds the client. Install this complete folder in your host's configured skills directory. Copying SKILL.md alone does not install the executable. For OpenClaw, use the skills directory configured for that instance. Dot uses local skills through its connected computer, which must be online with the ChatGPT app running. See [official Dot documentation](https://learn.chatgpt.com/docs/dots).
 
-## Staging setup
+## Staging preview for selected lists
+
+When enabled, **Settings → Integrations** issues a key for selected lists. Save it once in the host's private `LISTER_STAGING_API_KEY` setting and pin `LISTER_ENVIRONMENT` to `staging`. Run `node dist/index.js show connection status` or ask “Am I connected?” The Skill verifies the key at the default staging API and reports the list count, selected permissions and expiry. It never prints list IDs or the key.
+
+This preview checks the connection only. Encrypted content stays locked until a secure way to approve the installation is available. Skip the enrollment steps below for these keys. To rotate a key, replace the host secret, restart the Skill and check the connection again.
+
+## Staging setup for existing account-wide access
 
 1. Create a separate API key for this installation in MyLister Settings > API Keys.
 2. Set LISTER_STAGING_API_KEY through the host's secret/environment settings. Keep keys out of chat, command arguments, and this repository.

@@ -19,6 +19,7 @@ import { configuredApiKey, configuredBaseUrl, environmentFor, initialConfigurati
 import type { ApiEnvironment } from './configuration.js';
 import { createSkillFetch } from './encrypted-client.js';
 import { loadIdentity, loadOrCreateIdentity } from './identity.js';
+import { INTEGRATION_LOCKED, integrationStatus, isIntegrationKey } from './integration.js';
 
 const fetch = createSkillFetch(nodeFetch);
 const initial = initialConfiguration();
@@ -497,7 +498,8 @@ export function parseIntent(input: string): ParsedIntent {
   if (/^(?:setup|set up)(?:\s+(?:skill|encryption|encrypted access))?\s*$/i.test(input.trim())) {
     return { intent: 'setup_encryption', entities: {} };
   }
-  if (/^(?:(?:show|check|get)\s+)?(?:connection|skill|api)\s+status\s*$/i.test(input.trim())) {
+  if (/^(?:(?:show|check|get)\s+)?(?:connection|skill|api)\s+status\s*$/i.test(input.trim()) ||
+      /^(?:am i connected|is (?:the )?(?:skill|mylister) connected|check (?:my )?connection)\??$/i.test(input.trim())) {
     return { intent: 'connection_status', entities: {} };
   }
 
@@ -1799,6 +1801,7 @@ function setRuntimeApiKey(targetApiKey: string, targetEnvironment?: ApiEnvironme
 }
 
 async function skillMetadata(path: string, body?: unknown): Promise<any> {
+  if (isIntegrationKey(runtimeApiKey)) throw new Error(INTEGRATION_LOCKED);
   if (!runtimeApiKey) throw new Error('Configure an API key in this host environment first.');
   trustedBaseUrl(runtimeBaseUrl);
   const response = await nodeFetch(`${runtimeBaseUrl}/v1/skill/${path}`, {
@@ -1849,7 +1852,15 @@ async function connectionStatus(): Promise<string> {
 }
 
 export async function handleCommand(input: string): Promise<string> {
+  if (/mli2_[A-Za-z0-9_-]{43}/i.test(input)) {
+    return '❌ Keep integration keys out of commands and chat. Rotate any exposed key and set LISTER_STAGING_API_KEY in the host’s secret settings.';
+  }
   const parsed = parseIntent(input);
+  if (isIntegrationKey(runtimeApiKey) && parsed.intent !== 'set_api_environment') {
+    if (parsed.intent === 'connection_status') return integrationStatus(runtimeBaseUrl, runtimeApiKey);
+    if (parsed.intent === 'set_api_key') return '❌ Configure LISTER_STAGING_API_KEY in the host’s secret settings. Then run "show connection status".';
+    return `🔒 ${INTEGRATION_LOCKED}`;
+  }
 
   switch (parsed.intent) {
     case 'setup_encryption':

@@ -11,7 +11,9 @@ For a new installation, update, missing runtime, or incomplete setup on Dot/Open
 
 ## Setup
 
-Each installation has its own MyLister API key, managed in **MyLister Settings > API Keys**. Access covers the user's existing and future account content with their current rights. Shared-list read-only permissions remain read-only. There are no per-list integration grants.
+**Staging connection preview.** For a key from **Settings → Integrations**, use the default staging API and the host's private `LISTER_STAGING_API_KEY` setting. Pin `LISTER_ENVIRONMENT` to `staging` and run `node dist/index.js show connection status`. Report the selected permissions, list count and expiry. Encrypted content stays locked. Do not run enrollment or switch to an account-wide key to bypass this limit.
+
+**Existing account-wide access.** Each installation has its own MyLister API key, managed in **MyLister Settings > API Keys**. Access covers the user's existing and future account content with their current rights. Shared-list read-only permissions remain read-only.
 
 Configure API keys through the host's secret/environment settings. Never ask for keys, passwords, passkey/recovery material, or private keys in chat or command arguments. Never print environment variables or key files.
 
@@ -28,7 +30,7 @@ Configure API keys through the host's secret/environment settings. Never ask for
 Default staging origin: `https://lister-api-public-staging.up.railway.app`.
 Default production origin: `https://api.mylister.dev`.
 
-After configuring the staging key:
+For an existing account-wide key from **API Keys**, run
 
 ```sh
 node dist/index.js switch to staging
