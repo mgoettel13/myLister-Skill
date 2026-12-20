@@ -61,11 +61,13 @@ Run subsequent commands in the installed directory, or use the absolute path to 
 
 ## 3. Configure credentials privately
 
-**Installation-bound Skill preview.** Use the private directory and staging pin below. For an owner who explicitly chooses [one paste on Windows](../README.md#pair-this-skill-in-staging), use a private directory under Local AppData and `LISTER_SKILL_STORAGE=windows` in the same personal Windows profile. Windows may sync saved credentials. Leave the host key setting empty in this mode and skip the environment-key check in step 4.
+**Reusable staging key for selected lists.** The owner chooses the lists, actions and expiry in **Settings → Integrations**. Use the default staging origin with `LISTER_ENVIRONMENT=staging`. The owner pastes the key once into the host's private `LISTER_STAGING_API_KEY` setting. Alternatively they may opt into [Windows storage](../README.md#save-a-key-on-windows) and use the hidden prompt of `node dist/index.js connect skill` in a private local terminal. Windows may sync credentials. For this option leave host keys unset and skip the environment-key check. Without Windows storage the terminal prompt performs a one-time check only.
+
+Restart the Skill and run `node dist/index.js show connection status` and stop. Report the list count, permissions and expiry only if verified. Encrypted content remains locked. Skip installation registration, pairing and account-wide enrollment. Never switch to account-wide access if a key is denied. Revocation affects all clients using the same key.
+
+**Optional installation-bound Skill preview.** Use the private directory and staging pin below. For an owner who explicitly chooses [one paste on Windows](../README.md#save-a-key-on-windows), use a private directory under Local AppData and `LISTER_SKILL_STORAGE=windows` in the same personal Windows profile. Windows may sync saved credentials. Leave the host key setting empty in this mode and skip the environment-key check in step 4.
 
 The owner runs `node dist/index.js pair skill` in a private local terminal on the intended host. They open its link and check the account and the first eight fingerprint characters in Settings → Integrations. If they match, enter the last eight characters from the terminal in Settings, approve once, and paste the issued key at the hidden prompt within ten minutes. Only host-managed installs need that credential in the staging secret setting as well. Keep the private directory unchanged. If an interactive terminal is unavailable, stop before pairing. Never pipe a key or put it in chat or command arguments. Restart the Skill, run `node dist/index.js show connection status` and stop. No list access is available in this preview.
-
-**Staging preview for selected lists.** If the owner chooses **Settings → Integrations**, use the staging secret and environment settings below. Skip account-wide API key creation. After step 4, run `node dist/index.js show connection status` and stop. Report the list count, permissions and expiry only if verified. Encrypted content remains locked. This preview requires the default staging origin. Never switch to account-wide access in response to a denied connection.
 
 **Existing account-wide access**
 

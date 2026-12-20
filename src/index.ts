@@ -21,7 +21,7 @@ import { createSkillFetch } from './encrypted-client.js';
 import { loadIdentity, loadOrCreateIdentity } from './identity.js';
 import { INTEGRATION_LOCKED, integrationStatus, isIntegrationKey } from './integration.js';
 import { PAIRED_LOCKED, skillStatus } from './skill-pairing.js';
-import { pairInTerminal, forgetInTerminal } from './pairing-terminal.js';
+import { connectInTerminal, pairInTerminal, forgetInTerminal } from './pairing-terminal.js';
 import { windowsStatus } from './windows-pairing.js';
 
 const fetch = createSkillFetch(nodeFetch);
@@ -1858,6 +1858,7 @@ export async function handleCommand(input: string): Promise<string> {
   if (/ml[is]2_[A-Za-z0-9_-]{43}/i.test(input)) {
     return '❌ Keep integration keys out of commands and chat. Rotate any exposed key and set LISTER_STAGING_API_KEY in the host’s secret settings.';
   }
+  if (/^connect skill$/i.test(input.trim())) return 'Use the host’s private LISTER_STAGING_API_KEY setting or run "node dist/index.js connect skill" in a private local terminal. Keep the key out of chat.';
   if (/^pair skill$/i.test(input.trim())) return 'Run "node dist/index.js pair skill" in a private local terminal. Keep the key out of chat.';
   if (/^forget skill$/i.test(input.trim())) return 'Run "node dist/index.js forget skill" in your own Windows terminal to remove the saved key.';
   const parsed = parseIntent(input);
@@ -1866,7 +1867,7 @@ export async function handleCommand(input: string): Promise<string> {
       return '❌ Resolve conflicting Skill storage or key settings before continuing.';
     }
     if (parsed.intent === 'connection_status') return windowsStatus(runtimeBaseUrl);
-    return `🔒 ${PAIRED_LOCKED}`;
+    return `🔒 ${INTEGRATION_LOCKED}`;
   }
   if (isIntegrationKey(runtimeApiKey) && parsed.intent !== 'set_api_environment') {
     if (/^mls2_/i.test(runtimeApiKey)) {
@@ -2459,17 +2460,18 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.log('  node dist/index.js get priority items');
     console.log('  node dist/index.js mark item 123 done');
     console.log('  node dist/index.js switch to staging');
+    console.log('  node dist/index.js connect skill');
     console.log('  node dist/index.js setup encryption');
     console.log('  node dist/index.js show connection status');
     process.exit(1);
   }
 
-  if (/^(pair|forget) skill$/i.test(input.trim())) {
-    const action = /^forget/i.test(input.trim()) ? forgetInTerminal : pairInTerminal;
+  if (/^(connect|pair|forget) skill$/i.test(input.trim())) {
+    const action = /^connect/i.test(input.trim()) ? connectInTerminal : /^forget/i.test(input.trim()) ? forgetInTerminal : pairInTerminal;
     action(runtimeBaseUrl).then(result => {
       console.log(result);
       if (!result.startsWith('✅')) process.exitCode = 1;
-    }).catch(() => { console.error('Pairing could not be completed.'); process.exitCode = 1; });
+    }).catch(() => { console.error('Could not complete the Skill connection request.'); process.exitCode = 1; });
   } else handleCommand(input).then(console.log).catch(console.error);
 }
 

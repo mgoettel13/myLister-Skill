@@ -11,7 +11,9 @@ For a new installation, update, missing runtime, or incomplete setup on Dot/Open
 
 ## Setup
 
-**Pairing the Skill in staging.** Pin the default staging API and keep a private installation directory. The owner runs `node dist/index.js pair skill` directly in a private local terminal. In Settings → Integrations they check the account and first eight fingerprint characters, enter the last eight, and approve once. They enter the issued key at the hidden prompt. On a personal Windows profile the owner may opt into `LISTER_SKILL_STORAGE=windows` for a single paste. Windows may sync credentials. Leave the host key setting empty for this mode. See [pairing instructions](README.md#pair-this-skill-in-staging).
+**Reusable staging key.** The owner chooses lists, actions and expiry under **Settings → Integrations**. Use the default staging API and `LISTER_ENVIRONMENT=staging`. They paste once into the private host setting `LISTER_STAGING_API_KEY` or opt into [Windows storage](README.md#save-a-key-on-windows) and run `node dist/index.js connect skill` in a private terminal. Windows may sync credentials. Without storage the terminal only checks the key once. No installation registration, pairing or passkey is required for a reusable key.
+
+**Optional installation-bound key.** Only for this separate mode, follow the [pairing instructions](README.md#pair-this-skill-in-staging). Keep the original encrypted signing identity and host key together.
 
 **Staging connection preview.** For host-managed Skill keys and ordinary app keys from **Settings → Integrations**, use the private `LISTER_STAGING_API_KEY` setting. Run `node dist/index.js show connection status`. Report the selected permissions, list count and expiry. Encrypted content stays locked. Never run account-wide enrollment or automatically replace a missing installation to bypass this limit. Only the owner can confirm local removal via `node dist/index.js forget skill`. Revoke access separately in MyLister.
 

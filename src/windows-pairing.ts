@@ -1,7 +1,9 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import nodeFetch from 'node-fetch';
 import { lstat, mkdir, open, realpath, unlink } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { configurationDirectory, STAGING_BASE_URL } from './configuration.js';
+import { connectWithKey, integrationStatus } from './integration.js';
 import { pairSkill, skillStatus, type ApprovalPrompt, type Transport } from './skill-pairing.js';
 
 // A credential for this preview never enters the general API client or process environment.
@@ -12,9 +14,9 @@ interface Entry {
 }
 type Store = (target: string) => Entry;
 type Provider = () => Promise<Store>;
-const unavailable = '❌ Windows pairing is unavailable. Use a private Windows profile with the original installation folder and default staging API. Remove conflicting key settings.';
-const missing = '❌ No saved Skill connection. Pair this installation in a private terminal.';
-const conflict = '❌ A Windows connection already exists. Revoke it in Settings → Integrations and forget it locally before replacing it.';
+const unavailable = '❌ Windows storage is unavailable. Use a private Windows profile with the original folder and default staging API. Remove conflicting key settings.';
+const missing = '❌ No saved Skill connection. Run "node dist/index.js connect skill" in a private terminal to save a reusable key.';
+const conflict = '❌ A Windows connection already exists. Run "forget skill" locally before replacing it. Revoking a reusable key affects every copy.';
 const invalid = '❌ Could not verify the saved Windows connection. Check the original profile and installation folder.';
 const keyPattern = /^mls2_[A-Za-z0-9_-]{43}$/;
 
@@ -66,20 +68,22 @@ async function location(create: boolean) {
   return { directory, marker: join(directory, 'windows-skill.id') };
 }
 
-async function fingerprint(marker: string): Promise<string | undefined> {
+// A legacy paired key uses its installation fingerprint. A reusable key gets a random
+// local storage reference, never sent to the server or derived from the credential.
+async function storageId(marker: string): Promise<string | undefined> {
   let status;
   try { status = await lstat(marker); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
-  if (!status.isFile() || status.isSymbolicLink() || status.size !== 64 || status.nlink !== 1) throw new Error();
+  if (!status.isFile() || status.isSymbolicLink() || ![64, 68].includes(status.size) || status.nlink !== 1) throw new Error();
   const file = await open(marker, 'r');
   try {
-    const data = Buffer.alloc(65);
-    if ((await file.read(data)).bytesRead !== 64) throw new Error();
-    const id = data.subarray(0, 64).toString('utf8');
-    if (!/^[0-9a-f]{64}$/.test(id)) throw new Error();
+    const data = Buffer.alloc(status.size + 1);
+    if ((await file.read(data)).bytesRead !== status.size) throw new Error();
+    const id = data.subarray(0, status.size).toString('utf8');
+    if (!/^(?:api-)?[0-9a-f]{64}$/.test(id)) throw new Error();
     return id;
   } finally { await file.close(); }
 }
@@ -91,16 +95,27 @@ function entry(store: Store, directory: string, id: string) {
 
 export async function pairWindows(baseUrl: string, prompt: ApprovalPrompt, transport: Transport = fetch,
                                   provider: Provider = nativeProvider): Promise<string> {
+  return saveWindowsConnection(baseUrl, provider, remember => pairSkill(baseUrl, prompt, transport, remember));
+}
+
+export async function connectWindows(baseUrl: string, prompt: () => Promise<string>, transport = nodeFetch,
+                                     provider: Provider = nativeProvider): Promise<string> {
+  return saveWindowsConnection(baseUrl, provider, remember =>
+    connectWithKey(baseUrl, prompt, transport, key => remember(key, 'api-' + randomBytes(32).toString('hex'))));
+}
+
+async function saveWindowsConnection(baseUrl: string, provider: Provider,
+    connect: (remember: (key: string, id: string) => Promise<void>) => Promise<string>): Promise<string> {
   if (!allowed(baseUrl)) return unavailable;
   try {
     const store = await provider();
     const { directory, marker } = await location(true);
-    if (await fingerprint(marker)) return conflict;
-    return await pairSkill(baseUrl, prompt, transport, async (key, id) => {
+    if (await storageId(marker)) return conflict;
+    return await connect(async (key, id) => {
       if (!allowed(baseUrl) || directory !== (await location(false)).directory) throw new Error();
       const credential = entry(store, directory, id);
       if (await credential.getPassword() !== null) throw new Error();
-      // Only a verified installation can claim this folder. Never replace a concurrent winner.
+      // Only a verified key can claim this folder. Never replace a concurrent winner.
       const file = await open(marker, 'wx', 0o600);
       try {
         await file.writeFile(id);
@@ -108,12 +123,12 @@ export async function pairWindows(baseUrl: string, prompt: ApprovalPrompt, trans
       } finally { await file.close(); }
       try {
         await credential.setPassword(key);
-        if (await credential.getPassword() !== key || await fingerprint(marker) !== id) throw new Error();
+        if (await credential.getPassword() !== key || await storageId(marker) !== id) throw new Error();
       } catch {
         // Keep the marker if removal cannot be confirmed so the owner can retry forget.
         const saved = await credential.getPassword();
         if (saved === key) await credential.deleteCredential();
-        if (await credential.getPassword() === null && await fingerprint(marker) === id) await unlink(marker);
+        if (await credential.getPassword() === null && await storageId(marker) === id) await unlink(marker);
         throw new Error();
       }
     });
@@ -121,14 +136,16 @@ export async function pairWindows(baseUrl: string, prompt: ApprovalPrompt, trans
 }
 
 export async function windowsStatus(baseUrl: string, transport: Transport = fetch,
-                                    provider: Provider = nativeProvider): Promise<string> {
+                                    provider: Provider = nativeProvider, apiTransport = nodeFetch): Promise<string> {
   if (!allowed(baseUrl)) return unavailable;
   try {
     const { directory, marker } = await location(false);
-    const id = await fingerprint(marker);
+    const id = await storageId(marker);
     if (!id) return missing;
     const key = await entry(await provider(), directory, id).getPassword();
-    if (!key || !keyPattern.test(key)) return invalid;
+    if (!key) return invalid;
+    if (id.startsWith('api-')) return await integrationStatus(baseUrl, key, apiTransport);
+    if (!keyPattern.test(key)) return invalid;
     return await skillStatus(baseUrl, key, transport, id);
   } catch { return invalid; }
 }
@@ -138,13 +155,13 @@ export async function forgetWindows(baseUrl: string, confirm: (id: string) => Pr
   if (!allowed(baseUrl)) return unavailable;
   try {
     const { directory, marker } = await location(false);
-    const id = await fingerprint(marker);
+    const id = await storageId(marker);
     if (!id) return missing;
     if (!await confirm(id)) return 'Cancelled. No changes made.';
-    if (await fingerprint(marker) !== id) return invalid;
+    if (await storageId(marker) !== id) return invalid;
     const credential = entry(await provider(), directory, id);
     if (!await credential.deleteCredential()) return invalid;
-    if (await credential.getPassword() !== null || await fingerprint(marker) !== id) return invalid;
+    if (await credential.getPassword() !== null || await storageId(marker) !== id) return invalid;
     await unlink(marker);
     return '✅ Windows no longer remembers this Skill key. Revoke the connection separately in Settings → Integrations.';
   } catch { return '❌ Could not confirm removal. Revoke the connection in Settings → Integrations.'; }

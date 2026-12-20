@@ -4,8 +4,10 @@ import { randomBytes } from 'node:crypto';
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { Headers as ApiHeaders, Response as ApiResponse, type RequestInit as ApiInit } from 'node-fetch';
 import { PRODUCTION_BASE_URL, STAGING_BASE_URL as api } from './configuration.js';
-import { forgetWindows, pairWindows, windowsStatus } from './windows-pairing.js';
+import { connectWithKey } from './integration.js';
+import { connectWindows, forgetWindows, pairWindows, windowsStatus } from './windows-pairing.js';
 
 function fixture(t: TestContext) {
   const saved = process.env;
@@ -43,6 +45,110 @@ function fixture(t: TestContext) {
   });
   return { key, state, credentials, provider, transport, prompt, root, folder, marker: join(folder, 'windows-skill.id'), grant };
 }
+
+function reusable(t: TestContext) {
+  const h = fixture(t);
+  const key = 'mli2_' + randomBytes(32).toString('base64url');
+  const prompt = async (...args: unknown[]) => {
+    assert.deepEqual(args, []);
+    h.state.prompts++;
+    return key;
+  };
+  const transport = async (url: unknown, init?: ApiInit) => {
+    h.state.requests++;
+    assert.equal(url, api + '/v1/integrations/context');
+    assert.equal(init?.method, 'GET');
+    assert.equal(init?.redirect, 'error');
+    assert.equal(init?.body, undefined);
+    const headers = new ApiHeaders(init?.headers);
+    assert.equal(headers.get('x-api-key'), key);
+    assert.ok(!headers.has('dpop') && !headers.has('authorization'));
+    const { installationId, ...grant } = h.grant();
+    return new ApiResponse(JSON.stringify({ ...grant, permissions: ['add'] }), {
+      status: h.state.revoked ? 401 : 200, headers: { 'Content-Type': 'application/json' },
+    });
+  };
+  const connect = () => connectWindows(api, prompt, transport, h.provider);
+  const status = () => windowsStatus(api, h.transport, h.provider, transport);
+  return { h, key, prompt, transport, connect, status };
+}
+
+test('one reusable paste works across independent folders without pairing or a signing identity', async t => {
+  const { h, key, connect, status } = reusable(t);
+  const result = await connect();
+  assert.match(result, /add only on 1 list/);
+  assert.match(result, /Windows Credential Manager saved/);
+  assert.ok(!result.includes(key));
+  assert.doesNotMatch(result, /fingerprint|installation|https:|passkey/i);
+  assert.deepEqual(readdirSync(h.folder), ['windows-skill.id']);
+  const first = readFileSync(h.marker, 'utf8');
+  assert.match(first, /^api-[0-9a-f]{64}$/);
+  assert.match(await connect(), /already exists/);
+  assert.match(await pairWindows(api, h.prompt, h.transport, h.provider), /already exists/);
+  assert.match(await status(), /still locked/);
+  assert.equal(h.state.prompts, 1);
+  assert.equal(h.state.writes, 1);
+  assert.equal(process.env.LISTER_STAGING_API_KEY, undefined);
+  const second = join(h.root, 'second');
+  process.env.LISTER_CONFIG_DIR = second;
+  assert.match(await connect(), /Windows Credential Manager saved/);
+  assert.notEqual(readFileSync(join(second, 'windows-skill.id'), 'utf8'), first);
+  assert.equal(h.credentials.size, 2);
+  assert.match(await status(), /connection verified/);
+  assert.match(await forgetWindows(api, async () => true, h.provider), /Revoke.*separately/);
+  assert.equal(h.credentials.size, 1);
+  assert.match(await status(), /No saved Skill/);
+  process.env.LISTER_CONFIG_DIR = h.folder;
+  assert.match(await status(), /connection verified/);
+  h.state.revoked = true;
+  assert.match(await status(), /revoked/);
+  const [target] = h.credentials.keys();
+  h.credentials.set(target, h.key);
+  assert.match(await status(), /^❌/);
+  assert.equal(h.state.requests, 6);
+});
+
+test('a reusable key is saved only after a successful check and never replaces an existing pairing', async t => {
+  const { h, prompt, transport, connect } = reusable(t);
+  assert.match(await connectWindows(PRODUCTION_BASE_URL, prompt, transport, h.provider), /^❌/);
+  process.env.LISTER_STAGING_API_KEY = 'conflict';
+  assert.match(await connect(), /^❌/);
+  delete process.env.LISTER_STAGING_API_KEY;
+  assert.equal(h.state.prompts, 0);
+  for (const bad of ['', h.key, 'legacy', 'mli2_bad']) {
+    assert.doesNotMatch(await connectWindows(api, async () => bad, transport, h.provider), /^✅/);
+  }
+  assert.equal(h.state.requests, 0);
+  h.state.revoked = true;
+  assert.match(await connect(), /revoked/);
+  assert.match(await connectWindows(api, prompt, async () => new ApiResponse(JSON.stringify(h.grant()),
+    { headers: { 'Content-Type': 'application/json' } }), h.provider), /Could not verify/);
+  assert.equal(h.state.writes, 0);
+  assert.deepEqual(readdirSync(h.folder), []);
+  h.state.revoked = false;
+  assert.match(await pairWindows(api, h.prompt, h.transport, h.provider), /Windows Credential Manager saved/);
+  assert.match(await connect(), /already exists/);
+  assert.equal(h.state.writes, 1);
+});
+
+test('one-time checks require staging, avoid host conflicts and do not save credentials', async t => {
+  const { h, key, prompt, transport } = reusable(t);
+  delete process.env.LISTER_SKILL_STORAGE;
+  assert.match(await connectWithKey(PRODUCTION_BASE_URL, prompt, transport), /default staging/);
+  delete process.env.LISTER_ENVIRONMENT;
+  assert.match(await connectWithKey(api, prompt, transport), /default staging/);
+  process.env.LISTER_ENVIRONMENT = 'staging';
+  process.env.LISTER_STAGING_API_KEY = key;
+  assert.match(await connectWithKey(api, prompt, transport), /already configured/);
+  delete process.env.LISTER_STAGING_API_KEY;
+  assert.equal(h.state.prompts, 0);
+  const result = await connectWithKey(api, prompt, transport);
+  assert.match(result, /No key saved/);
+  assert.ok(!result.includes(key));
+  assert.deepEqual(readdirSync(h.root), []);
+  assert.equal(h.state.writes, 0);
+  assert.equal(h.state.requests, 1);
+});
 
 test('one paste, signed status, no clear key on disk, no replacement, explicit local forget', async t => {
   const h = fixture(t);
@@ -145,7 +251,7 @@ test('a failed store write is cleaned up without leaking the key or native error
 test('terminal operations require a TTY, chat can only check status and never falls back to another key', async t => {
   fixture(t);
   const mod = new URL('./index.js', import.meta.url).href;
-  for (const verb of ['pair', 'forget']) {
+  for (const verb of ['connect', 'pair', 'forget']) {
     const res = spawnSync(process.execPath, ['dist/index.js', verb, 'skill'], { encoding: 'utf8', input: '' });
     assert.equal(res.status, 1);
     assert.match(res.stdout, /interactive local terminal/);
@@ -153,13 +259,14 @@ test('terminal operations require a TTY, chat can only check status and never fa
   const code = `
     globalThis.fetch = () => { process.exit(9) };
     const { handleCommand } = await import(${JSON.stringify(mod)});
-    for (const text of ['pair skill','forget skill','show connection status','get priority items','setup encryption']) {
+    for (const text of ['connect skill','pair skill','forget skill','show connection status','get priority items','setup encryption']) {
       console.log(await handleCommand(text));
     }`;
   const run = () => execFileSync(process.execPath, ['--input-type=module', '--eval', code], { encoding: 'utf8' });
   assert.equal(run().match(/lists stay locked/g)?.length, 2);
   process.env.LISTER_STAGING_API_KEY = 'conflicting-host-key';
   const output = run();
+  assert.match(output, /connect skill.*private local terminal/);
   assert.equal(output.match(/conflicting Skill storage/g)?.length, 3);
   assert.ok(!output.includes('conflicting-host-key'));
 });
