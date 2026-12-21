@@ -22,7 +22,7 @@ import { createSkillFetch } from './encrypted-client.js';
 import { loadIdentity, loadOrCreateIdentity } from './identity.js';
 import { INTEGRATION_LOCKED, SELECTED_HELP, integrationStatus, isIntegrationKey, selectedCommand } from './integration.js';
 import { PAIRED_LOCKED, skillStatus } from './skill-pairing.js';
-import { connectInTerminal, pairInTerminal, forgetInTerminal } from './pairing-terminal.js';
+import { connectInTerminal, pairInTerminal, forgetInTerminal, updateInTerminal } from './pairing-terminal.js';
 import { windowsStatus, windowsSelectedCommand } from './windows-pairing.js';
 
 const skillHelp = `MyLister | Reusable API key (local preview only)
@@ -36,6 +36,7 @@ When staging is ready, set LISTER_ENVIRONMENT=staging and choose one method.
   Windows         Follow README.md to configure private Windows storage first.
                   Run "connect skill" in a private local terminal and paste when prompted.
                   Without storage, this only checks the key once.
+                  To change a saved Windows task key, run "update skill" and paste the new key once.
 
 Restart the Skill. Run "show connection status" to check access without reading tasks.
   show selected tasks     Read decrypted tasks on the chosen lists
@@ -1897,6 +1898,7 @@ export async function handleCommand(input: string): Promise<string> {
     return '❌ Keep integration keys out of commands and chat. Rotate any exposed key and set LISTER_STAGING_API_KEY in the host’s secret settings.';
   }
   if (isHelp(input) || /^connect skill$/i.test(input.trim())) return skillHelp;
+  if (/^update skill$/i.test(input.trim())) return 'Run "node dist/index.js update skill" in a private local terminal to update a saved Windows task key. For host storage, update the host secret and restart. Keep keys out of chat.';
   if (/^pair skill$/i.test(input.trim())) return 'Run "node dist/index.js pair skill" in a private local terminal. Keep the key out of chat.';
   if (/^forget skill$/i.test(input.trim())) return 'Run "node dist/index.js forget skill" in your own Windows terminal to remove the saved key.';
   const taskRequest = /^(?:(?:show|read) selected tasks|(?:add|complete|retry) selected task)\b/i.test(input.trim());
@@ -2499,8 +2501,9 @@ export async function handleCommand(input: string): Promise<string> {
 // ─── CLI Entry Point ─────────────────────────────────────────────────────────
 if (cliInput !== undefined) {
   const input = cliInput;
-  if (/^(connect|pair|forget) skill$/i.test(input.trim())) {
-    const action = /^connect/i.test(input.trim()) ? connectInTerminal : /^forget/i.test(input.trim()) ? forgetInTerminal : pairInTerminal;
+  if (/^(connect|update|pair|forget) skill$/i.test(input.trim())) {
+    const action = /^connect/i.test(input.trim()) ? connectInTerminal : /^update/i.test(input.trim()) ? updateInTerminal
+      : /^forget/i.test(input.trim()) ? forgetInTerminal : pairInTerminal;
     action(runtimeBaseUrl).then(result => {
       console.log(result);
       if (!result.startsWith('✅')) process.exitCode = 1;

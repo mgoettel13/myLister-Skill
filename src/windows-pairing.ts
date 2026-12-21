@@ -3,7 +3,7 @@ import nodeFetch from 'node-fetch';
 import { lstat, mkdir, open, realpath, unlink } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { configurationDirectory, STAGING_BASE_URL } from './configuration.js';
-import { connectWithKey, integrationStatus, selectedCommand } from './integration.js';
+import { connectWithKey, integrationStatus, selectedCommand, validTaskKey } from './integration.js';
 import { pairSkill, skillStatus, type ApprovalPrompt, type Transport } from './skill-pairing.js';
 
 // A credential for this preview never enters the general API client or process environment.
@@ -16,7 +16,7 @@ type Store = (target: string) => Entry;
 type Provider = () => Promise<Store>;
 const unavailable = '❌ Windows storage is unavailable. Use a private Windows profile with the original folder and default staging API. Remove conflicting key settings.';
 const missing = '❌ No saved Skill connection. Run "node dist/index.js connect skill" in a private terminal to save a reusable key.';
-const conflict = '❌ A Windows connection already exists. Run "forget skill" locally before replacing it. Revoking a reusable key affects every copy.';
+const conflict = '❌ A Windows connection already exists. Use "update skill" for a reusable task key. Use "forget skill" to remove a local connection.';
 const invalid = '❌ Could not verify the saved Windows connection. Check the original profile and installation folder.';
 const keyPattern = /^mls2_[A-Za-z0-9_-]{43}$/;
 
@@ -93,6 +93,27 @@ function entry(store: Store, directory: string, id: string) {
   return store('MyLister-Skill-Staging-' + scope);
 }
 
+// Only serialize the final local write. A pending prompt or an API request
+// must never prevent somebody else from forgetting the saved connection.
+async function changeSavedKey<T>(baseUrl: string, directory: string, marker: string, id: string | undefined,
+                                 change: (unchanged: () => Promise<boolean>) => Promise<T>): Promise<T> {
+  const unchanged = async () => allowed(baseUrl) && directory === (await location(false)).directory
+    && await storageId(marker) === id;
+  if (!await unchanged()) throw new Error();
+  const lock = marker + '.busy';
+  const handle = await open(lock, 'wx', 0o600);
+  try {
+    if (!await unchanged()) throw new Error();
+    return await change(unchanged);
+  } finally {
+    try {
+      const owner = await handle.stat({ bigint: true });
+      const current = await lstat(lock, { bigint: true });
+      if (current.isFile() && current.ino === owner.ino && current.dev === owner.dev) await unlink(lock);
+    } finally { await handle.close(); }
+  }
+}
+
 export async function pairWindows(baseUrl: string, prompt: ApprovalPrompt, transport: Transport = fetch,
                                   provider: Provider = nativeProvider): Promise<string> {
   return saveWindowsConnection(baseUrl, provider, remember => pairSkill(baseUrl, prompt, transport, remember));
@@ -105,6 +126,31 @@ export async function connectWindows(baseUrl: string, prompt: () => Promise<stri
       (key.startsWith('mlr2_') ? 'rdr-' : 'api-') + randomBytes(32).toString('hex'))));
 }
 
+/** Update this Windows copy only. The previous key can already be revoked. */
+export async function updateWindows(baseUrl: string, prompt: () => Promise<string>, transport = nodeFetch,
+                                    provider: Provider = nativeProvider): Promise<string> {
+  if (!allowed(baseUrl)) return unavailable;
+  try {
+    const { directory, marker } = await location(false);
+    const id = await storageId(marker);
+    if (!id) return missing;
+    if (!id.startsWith('rdr-')) return '❌ Only a saved reusable task key can be updated here.';
+    const credential = entry(await provider(), directory, id);
+    const prior = await credential.getPassword();
+    if (!prior || !validTaskKey(prior)) return invalid;
+    const next = await prompt();
+    if (!next) return 'Update cancelled. No changes made.';
+    if (!next.startsWith('mlr2_')) return '❌ Enter a reusable staging task key. No changes made.';
+    if (!allowed(baseUrl) || (await location(false)).directory !== directory || await storageId(marker) !== id) return invalid;
+    return await connectWithKey(baseUrl, async () => next, transport, key =>
+      changeSavedKey(baseUrl, directory, marker, id, async unchanged => {
+        if (await credential.getPassword() !== prior || !await unchanged()) throw new Error();
+        if (key !== prior) await credential.setPassword(key);
+        if (await credential.getPassword() !== key || !await unchanged()) throw new Error();
+      }));
+  } catch { return invalid; }
+}
+
 async function saveWindowsConnection(baseUrl: string, provider: Provider,
     connect: (remember: (key: string, id: string) => Promise<void>) => Promise<string>): Promise<string> {
   if (!allowed(baseUrl)) return unavailable;
@@ -112,8 +158,7 @@ async function saveWindowsConnection(baseUrl: string, provider: Provider,
     const store = await provider();
     const { directory, marker } = await location(true);
     if (await storageId(marker)) return conflict;
-    return await connect(async (key, id) => {
-      if (!allowed(baseUrl) || directory !== (await location(false)).directory) throw new Error();
+    return await connect((key, id) => changeSavedKey(baseUrl, directory, marker, undefined, async () => {
       const credential = entry(store, directory, id);
       if (await credential.getPassword() !== null) throw new Error();
       // Only a verified key can claim this folder. Never replace a concurrent winner.
@@ -132,7 +177,7 @@ async function saveWindowsConnection(baseUrl: string, provider: Provider,
         if (await credential.getPassword() === null && await storageId(marker) === id) await unlink(marker);
         throw new Error();
       }
-    });
+    }));
   } catch { return unavailable; }
 }
 
@@ -178,20 +223,18 @@ export async function forgetWindows(baseUrl: string, confirm: (id: string) => Pr
     const { directory, marker } = await location(false);
     const id = await storageId(marker);
     if (!id) return missing;
+    const credential = entry(await provider(), directory, id);
+    const prior = await credential.getPassword();
     if (!await confirm(id)) return 'Cancelled. No changes made.';
-    const unchanged = async () => allowed(baseUrl) && directory === (await location(false)).directory
-      && await storageId(marker) === id;
-    if (!await unchanged()) return invalid;
-    const store = await provider();
-    if (!await unchanged()) return invalid;
-    const credential = entry(store, directory, id);
-    const removed = await credential.deleteCredential();
-    // The native store returns false for an absent entry and throws on failure.
-    // Only reusable keys have disposable references. Keep paired installation markers.
-    if (removed !== true && !(removed === false && /^(?:api|rdr)-/.test(id))) return invalid;
-    if (await credential.getPassword() !== null || !await unchanged()) return invalid;
-    await unlink(marker);
-    if (!removed) return '✅ No matching Windows key was found. Removed its local reference. Revoke access separately in Settings → Integrations.';
-    return '✅ Windows no longer remembers this Skill key. Revoke the connection separately in Settings → Integrations.';
+    return await changeSavedKey(baseUrl, directory, marker, id, async unchanged => {
+      if (await credential.getPassword() !== prior || !await unchanged()) return invalid;
+      const removed = await credential.deleteCredential();
+      // Only reusable keys have disposable references. Keep paired installation markers.
+      if (removed !== true && !(removed === false && /^(?:api|rdr)-/.test(id))) return invalid;
+      if (await credential.getPassword() !== null || !await unchanged()) return invalid;
+      await unlink(marker);
+      if (!removed) return '✅ No matching Windows key was found. Removed its local reference. Revoke access separately in Settings → Integrations.';
+      return '✅ Windows no longer remembers this Skill key. Revoke the connection separately in Settings → Integrations.';
+    });
   } catch { return '❌ Could not confirm removal. Revoke the connection in Settings → Integrations.'; }
 }

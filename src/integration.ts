@@ -119,12 +119,17 @@ async function requestIntegration(key: string, transport: typeof nodeFetch, requ
   }
 }
 
+export function validTaskKey(key: string): boolean {
+  if (!key.startsWith('mlr2_')) return false;
+  try { decodeBase64Url(key.slice(5), 32).fill(0); return true; }
+  catch { return false; }
+}
+
 async function checkIntegration(baseUrl: string, key: string, transport: typeof nodeFetch) {
   if (baseUrl !== STAGING_BASE_URL) return rejected(WRONG_HOST);
   const taskKey = key.startsWith('mlr2_');
   if (taskKey) {
-    try { decodeBase64Url(key.slice(5), 32).fill(0); }
-    catch { return rejected(INVALID_KEY); }
+    if (!validTaskKey(key)) return rejected(INVALID_KEY);
   } else if (!/^mli2_[A-Za-z0-9_-]{43}$/.test(key)) return rejected(INVALID_KEY);
   const result = await requestIntegration(key, transport);
   return 'data' in result ? validateConnection(result.data, taskKey) : result;

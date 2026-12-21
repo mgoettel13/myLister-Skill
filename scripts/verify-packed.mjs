@@ -20,7 +20,7 @@ try {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) =>
     /^(path|systemroot|windir|temp|tmp|userprofile|localappdata|home)$/i.test(k)));
   const manifest = JSON.parse(readFileSync(join(skill, 'skill.json'), 'utf8'));
-  for (const action of ['help','show','connect','read','add','retry','complete','forget','pair']) {
+  for (const action of ['help','show','connect','update','read','add','retry','complete','forget','pair']) {
     assert(manifest.commands.includes(action), action);
   }
   env.LISTER_CONFIG_DIR = folder;
@@ -36,12 +36,14 @@ try {
     assert.equal(run.stdout, firstHelp);
     assert.match(run.stdout, /reusable API key/i);
     assert.match(run.stdout, /show connection status/);
+    assert.match(run.stdout, /update skill/);
   }
   assert.equal(readFileSync(settings, 'utf8'), 'invalid settings');
   rmSync(settings);
   console.log('PASS installed command discovery and offline help with invalid saved settings');
   Object.assign(env, {LISTER_ENVIRONMENT:'staging', LISTER_SKILL_STORAGE:'windows'});
-  for (const [command, match] of [['connect skill', 'interactive local terminal'], ['show all lists', 'locked'],
+  for (const [command, match] of [['connect skill', 'interactive local terminal'], ['update skill', 'interactive local terminal'],
+    ['show all lists', 'locked'],
     ['show connection status', 'No saved Skill connection']]) {
     const run = spawnSync(process.execPath, [resolve(skill, 'dist/index.js'), command],
       {env, cwd: folder, encoding:'utf8', timeout:15000});

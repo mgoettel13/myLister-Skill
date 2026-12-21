@@ -23,7 +23,8 @@ Start with the owner's reusable key. Skip `pair skill`, `setup encryption` and p
 1. If a key is needed, the owner chooses **API key** in a list or **Settings → Integrations**, reviews lists, permissions and expiry, then creates the key.
 2. Keep the default staging API and set `LISTER_ENVIRONMENT=staging`. Choose one private method. For host-managed storage the owner enters the key once in `LISTER_STAGING_API_KEY`. For [Windows storage](README.md#save-a-key-on-windows), both host and terminal require the staging pin, `LISTER_SKILL_STORAGE=windows` and an absolute private `LISTER_CONFIG_DIR` under Local AppData. Leave host keys and URL overrides unset. The owner runs `node dist/index.js connect skill` and pastes once at its hidden prompt. Windows may sync credentials. Without storage this command only checks the key once.
 3. Restart the Skill and run `node dist/index.js show connection status`. Verify permissions, list count and expiry only. Do not read tasks during setup. Older connection-only keys verify status only. Stop on denial or unsupported access.
-4. To forget a saved Windows key, the owner runs `node dist/index.js forget skill` and confirms `FORGET`. To stop all copies, revoke in MyLister on any connected list or under **Settings → Integrations**.
+4. After replacing a task key in MyLister, update the host secret and restart, or run `node dist/index.js update skill` in the same private Windows terminal and paste the new key once at the hidden prompt. Check connection status. This updates the saved copy only. Never accept keys in chat or command arguments. Check the list before repeating an unconfirmed addition after a key change.
+5. To forget a saved Windows key, the owner runs `node dist/index.js forget skill` and confirms `FORGET`. To stop all copies, revoke in MyLister on any connected list or under **Settings → Integrations**.
 
 Never request credentials in chat, include them in commands, or log them.
 

@@ -1,6 +1,6 @@
 import { pairSkill, type ApprovalPrompt } from './skill-pairing.js';
 import { connectWithKey } from './integration.js';
-import { connectWindows, forgetWindows, pairWindows } from './windows-pairing.js';
+import { connectWindows, forgetWindows, pairWindows, updateWindows } from './windows-pairing.js';
 import { createInterface } from 'node:readline/promises';
 
 // Only the interactive CLI may prompt. Never use a chat message, arguments or a redirected stream.
@@ -63,6 +63,15 @@ export async function connectInTerminal(baseUrl: string): Promise<string> {
   const prompt = 'Paste your reusable staging API key and press Enter. Input is hidden. Ctrl+C cancels.';
   if (process.env.LISTER_SKILL_STORAGE) return connectWindows(baseUrl, () => readSecret([windowsNotice, prompt]));
   return connectWithKey(baseUrl, () => readSecret(['One-time check only. No key will be saved.', prompt]));
+}
+
+export async function updateInTerminal(baseUrl: string): Promise<string> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return '❌ Updating requires an interactive local terminal with hidden input.';
+  if (!process.env.LISTER_SKILL_STORAGE) return '❌ For a host-managed key, update LISTER_STAGING_API_KEY in the host’s secret settings and restart the Skill.';
+  return updateWindows(baseUrl, () => readSecret([windowsNotice,
+    'This changes the saved Windows copy only. It does not revoke a key in MyLister.',
+    'Paste your new reusable staging task key and press Enter. Input is hidden. Ctrl+C cancels.',
+  ]));
 }
 
 export async function pairInTerminal(baseUrl: string): Promise<string> {

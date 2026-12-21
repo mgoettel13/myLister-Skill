@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test';
 import { Headers as ApiHeaders, Response as ApiResponse, type RequestInit as ApiInit } from 'node-fetch';
 import { PRODUCTION_BASE_URL, STAGING_BASE_URL as api } from './configuration.js';
 import { connectWithKey } from './integration.js';
-import { connectWindows, forgetWindows, pairWindows, windowsSelectedCommand, windowsStatus, windowsTasks } from './windows-pairing.js';
+import { connectWindows, forgetWindows, pairWindows, updateWindows, windowsSelectedCommand, windowsStatus, windowsTasks } from './windows-pairing.js';
 
 function fixture(t: TestContext) {
   const saved = process.env;
@@ -72,6 +72,245 @@ function reusable(t: TestContext) {
   const status = () => windowsStatus(api, h.transport, h.provider, transport);
   return { h, key, prompt, transport, connect, status };
 }
+
+const taskKey = () => 'mlr2_' + randomBytes(32).toString('base64url');
+const saved = /Windows Credential Manager saved the key/;
+
+async function connected(t: TestContext) {
+  const h = fixture(t);
+  const old = taskKey(), next = taskKey();
+  const { installationId, ...grant } = h.grant();
+  const context = { ...grant, taskActions: true, contentReady: true };
+  const calls: string[] = [];
+  const active = new Set([old]);
+  const transport = async (url: unknown, init?: ApiInit) => {
+    const headers = new ApiHeaders(init?.headers);
+    const key = headers.get('x-api-key');
+    const valid = url === api + '/v1/integrations/context' && init?.method === 'GET' && init.body === undefined
+      && init.redirect === 'error' && !headers.has('authorization') && !headers.has('dpop');
+    calls.push(!valid ? 'unexpected request' : key === old ? 'old' : key === next ? 'new' : 'unknown key');
+    return new ApiResponse(JSON.stringify(context), {
+      status: valid && key && active.has(key) ? 200 : 403, headers: { 'Content-Type': 'application/json' },
+    });
+  };
+  assert.match(await connectWindows(api, async () => old, transport, h.provider), saved);
+  const marker = readFileSync(h.marker, 'utf8');
+  const [target] = h.credentials.keys();
+  active.delete(old); // MyLister has already stopped accepting the old credential.
+  active.add(next);
+  calls.length = 0;
+  const prompt = async () => { h.state.prompts++; return next; };
+  const update = () => updateWindows(api, prompt, transport, h.provider);
+  function unchanged() {
+    assert.equal(h.state.writes, 1);
+    assert.equal(h.credentials.size, 1);
+    assert.ok(h.credentials.get(target) === old);
+    assert.equal(readFileSync(h.marker, 'utf8'), marker);
+    assert.deepEqual(readdirSync(h.folder), ['windows-skill.id']);
+  }
+  return { h, old, next, marker, target, active, calls, transport, prompt, update, unchanged };
+}
+
+test('update verifies only the replacement key and writes the same local entry once', async t => {
+  const { h, old, next, marker, target, calls, transport, prompt, update } = await connected(t);
+  const store = await h.provider();
+  const entry = store(target);
+  let removed = false, verifiedBeforeWrite = false;
+  const watched = async () => (name: string) => ({
+    ...entry,
+    async setPassword(value: string) {
+      verifiedBeforeWrite = name === target && calls.length === 1 && calls[0] === 'new';
+      await entry.setPassword(value);
+    },
+    async deleteCredential() { removed = true; return false; },
+  });
+  const result = await updateWindows(api, prompt, transport, watched);
+  assert.match(result, saved);
+  assert.ok(!result.includes(old) && !result.includes(next));
+  assert.ok(verifiedBeforeWrite && !removed);
+  assert.equal(h.state.prompts, 1);
+  assert.equal(h.state.writes, 2);
+  assert.equal(h.credentials.size, 1);
+  assert.ok(h.credentials.get(target) === next);
+  assert.equal(readFileSync(h.marker, 'utf8'), marker);
+  assert.deepEqual(readdirSync(h.folder), ['windows-skill.id']);
+  assert.deepEqual(calls, ['new']);
+  assert.match(await windowsStatus(api, h.transport, h.provider, transport), /connection verified/);
+  assert.match(await update(), saved);
+  assert.deepEqual(calls, ['new', 'new', 'new']);
+  assert.equal(h.state.writes, 2);
+  assert.equal(h.state.requests, 0);
+  assert.equal(process.env.LISTER_STAGING_API_KEY, undefined);
+});
+
+test('update cancellation, invalid types, rejection and network failures leave the original intact', async t => {
+  const { h, old, next, calls, transport, prompt, unchanged } = await connected(t);
+  for (const bad of ['', h.key, next.replace('mlr2_', 'mli2_'), 'mlr2_bad', next + ' ' + old]) {
+    const message = await updateWindows(api, async () => bad, transport, h.provider);
+    assert.doesNotMatch(message, /^✅|ml[irs]2_/);
+    unchanged();
+  }
+  assert.deepEqual(calls, []);
+  const rejected = await updateWindows(api, async () => taskKey(), transport, h.provider);
+  assert.match(rejected, /^❌/);
+  assert.deepEqual(calls, ['unknown key']);
+  for (const verify of [
+    async () => { throw new Error('network ' + next); },
+    async () => new ApiResponse(JSON.stringify({ ...h.grant(), key: next }), {
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  ]) {
+    const message = await updateWindows(api, prompt, verify, h.provider);
+    assert.match(message, /^❌/);
+    assert.doesNotMatch(message, /ml[irs]2_/);
+    unchanged();
+  }
+});
+
+test('update cannot create a marker or change paired or check-only keys', async t => {
+  const { h, connect } = reusable(t);
+  let prompts = 0, requests = 0;
+  const refused = async (url = api) => {
+    const result = await updateWindows(url, async () => { prompts++; return taskKey(); },
+      async () => { requests++; throw new Error(); }, h.provider);
+    assert.match(result, /^❌/);
+    assert.equal(prompts + requests, 0);
+  };
+  await refused();
+  assert.deepEqual(readdirSync(h.root), []);
+  assert.match(await pairWindows(api, h.prompt, h.transport, h.provider), saved);
+  await refused();
+  process.env.LISTER_CONFIG_DIR = join(h.root, 'second');
+  assert.match(await connect(), saved);
+  await refused();
+  assert.equal(h.credentials.size, 2);
+  assert.equal(h.state.writes, 2);
+});
+
+test('update rejects another host, a conflicting host key, or a missing or invalid saved value before prompting', async t => {
+  const c = await connected(t);
+  for (const url of [PRODUCTION_BASE_URL, 'https://other.invalid']) {
+    assert.match(await updateWindows(url, c.prompt, c.transport, c.h.provider), /^❌/);
+  }
+  process.env.LISTER_STAGING_API_KEY = taskKey();
+  assert.match(await c.update(), /^❌/);
+  delete process.env.LISTER_STAGING_API_KEY;
+  c.unchanged();
+  for (const bad of [c.h.key, 'mlr2_bad', 'mlr2_' + 'B'.repeat(43), null]) {
+    if (bad) c.h.credentials.set(c.target, bad);
+    else c.h.credentials.clear();
+    assert.match(await c.update(), /^❌/);
+  }
+  assert.equal(c.h.state.prompts, 0);
+  assert.deepEqual(c.calls, []);
+  assert.equal(c.h.state.writes, 1);
+  assert.equal(readFileSync(c.h.marker, 'utf8'), c.marker);
+});
+
+test('update rechecks the marker and configuration after prompting and verification', async t => {
+  const { h, next, marker, transport, prompt, unchanged } = await connected(t);
+  const other = 'rdr-' + 'e'.repeat(64);
+  const changed = await updateWindows(api, async () => { writeFileSync(h.marker, other); return next; },
+    transport, h.provider);
+  assert.match(changed, /^❌/);
+  assert.equal(readFileSync(h.marker, 'utf8'), other);
+  writeFileSync(h.marker, marker);
+  unchanged();
+  const moved = await updateWindows(api, prompt, async (url, init) => {
+    const reply = await transport(url, init);
+    process.env.LISTER_CONFIG_DIR = join(h.root, 'different');
+    return reply;
+  }, h.provider);
+  assert.match(moved, /^❌/);
+  process.env.LISTER_CONFIG_DIR = h.folder;
+  unchanged();
+});
+
+test('update requires matching readback and never deletes after an uncertain native write', async t => {
+  const { h, next, target, marker, prompt, transport } = await connected(t);
+  const entry = (await h.provider())(target);
+  let removed = false;
+  for (const fail of ['mismatch', 'exception']) {
+    let writing = false;
+    const uncertain = async () => () => ({
+      async getPassword() { return writing ? null : entry.getPassword(); },
+      async setPassword(value: string) {
+        writing = true;
+        if (fail === 'exception') {
+          await entry.setPassword(value);
+          throw new Error('native ' + value);
+        }
+      },
+      async deleteCredential() { removed = true; return true; },
+    });
+    const result = await updateWindows(api, prompt, transport, uncertain);
+    assert.ok(writing && !removed);
+    assert.match(result, /^❌/);
+    assert.doesNotMatch(result, /native|mlr2_/);
+    assert.equal(readFileSync(h.marker, 'utf8'), marker);
+  }
+  assert.ok(h.credentials.get(target) === next);
+  assert.deepEqual(readdirSync(h.folder), ['windows-skill.id']);
+});
+
+test('a later update wins over a stale prompt even with the same marker', async t => {
+  const { h, marker, target, active, next, update, transport } = await connected(t);
+  const stale = taskKey();
+  active.add(stale);
+  let winner = '';
+  const result = await updateWindows(api, async () => { winner = await update(); return stale; }, transport, h.provider);
+  assert.match(winner, saved);
+  assert.match(result, /^❌/);
+  assert.ok(h.credentials.get(target) === next);
+  assert.equal(h.state.writes, 2);
+  assert.equal(readFileSync(h.marker, 'utf8'), marker);
+});
+
+test('a concurrent update or forget cannot interrupt the final write', async t => {
+  const { h, target, next, active, prompt, transport } = await connected(t);
+  const other = taskKey();
+  active.add(other);
+  const entry = (await h.provider())(target);
+  let overwrite = '', remove = '';
+  const watched = async () => () => ({
+    ...entry,
+    async setPassword(value: string) {
+      overwrite = await updateWindows(api, async () => other, transport, h.provider);
+      remove = await forgetWindows(api, async () => true, h.provider);
+      await entry.setPassword(value);
+    },
+  });
+  assert.match(await updateWindows(api, prompt, transport, watched), saved);
+  assert.match(overwrite, /^❌/);
+  assert.match(remove, /^❌/);
+  assert.ok(h.credentials.get(target) === next);
+  assert.equal(h.state.writes, 2);
+  assert.deepEqual(readdirSync(h.folder), ['windows-skill.id']);
+});
+
+test('an update cannot revive a forgotten entry and a stale forget cannot erase a new key', async t => {
+  const { h, marker, target, next, update } = await connected(t);
+  let winner = '';
+  const stale = await forgetWindows(api, async () => { winner = await update(); return true; }, h.provider);
+  assert.match(winner, saved);
+  assert.match(stale, /^❌/);
+  assert.ok(h.credentials.get(target) === next);
+  assert.equal(readFileSync(h.marker, 'utf8'), marker);
+  let forgotten = '';
+  const result = await updateWindows(api, async () => {
+    forgotten = await forgetWindows(api, async () => true, h.provider);
+    return taskKey();
+  }, async () => {
+    const { installationId, ...grant } = h.grant();
+    return new ApiResponse(JSON.stringify({ ...grant, contentReady: true }),
+      { headers: { 'Content-Type': 'application/json' } });
+  }, h.provider);
+  assert.match(forgotten, /^✅/);
+  assert.match(result, /^❌/);
+  assert.equal(h.credentials.size, 0);
+  assert.equal(h.state.writes, 2);
+  assert.deepEqual(readdirSync(h.folder), []);
+});
 
 test('Windows remembers a readable key once, rechecks before every read and keeps status-only storage separate', async t => {
   const h = fixture(t);
@@ -405,15 +644,16 @@ test('a failed store write is cleaned up without leaking the key or native error
 test('terminal operations require a TTY, chat can only check status and never falls back to another key', async t => {
   fixture(t);
   const mod = new URL('./index.js', import.meta.url).href;
-  for (const verb of ['connect', 'pair', 'forget']) {
+  for (const verb of ['connect', 'pair', 'forget', 'update']) {
     const res = spawnSync(process.execPath, ['dist/index.js', verb, 'skill'], { encoding: 'utf8', input: '' });
     assert.equal(res.status, 1);
     assert.match(res.stdout, /interactive local terminal/);
+    if (verb === 'update') assert.match(res.stdout, /hidden input/);
   }
   const code = `
     globalThis.fetch = () => { process.exit(9) };
     const { handleCommand } = await import(${JSON.stringify(mod)});
-    for (const text of ['connect skill','pair skill','forget skill','show connection status','get priority items','setup encryption']) {
+    for (const text of ['connect skill','pair skill','forget skill','update skill','show connection status','get priority items','setup encryption']) {
       console.log(await handleCommand(text));
     }`;
   const run = () => execFileSync(process.execPath, ['--input-type=module', '--eval', code], { encoding: 'utf8' });
@@ -421,6 +661,7 @@ test('terminal operations require a TTY, chat can only check status and never fa
   process.env.LISTER_STAGING_API_KEY = 'conflicting-host-key';
   const output = run();
   assert.match(output, /connect skill.*private local terminal/);
+  assert.match(output, /update skill.*private local terminal/);
   assert.equal(output.match(/conflicting Skill storage/g)?.length, 3);
   assert.ok(!output.includes('conflicting-host-key'));
 });

@@ -87,6 +87,8 @@ Keep credentials out of chat, commands, shell history, screenshots and reports. 
 
 Restart the Skill and run `node dist/index.js show connection status` in a fresh task. Report the list count, permissions and expiry only if verified. **Stop here.** Skip pairing, passkey approval and account-wide enrollment. Never read or change tasks during installation or use a broader credential after denial. Earlier connection-only keys check status only. See [selected task commands](../README.md#work-with-selected-tasks-in-staging) for separate user requests.
 
+After replacing a reusable task key in MyLister, run `node dist/index.js update skill` with the original Windows profile and folder. Paste the new key at the hidden prompt. For host storage, replace the host secret and restart. Check connection status before using the key. Check the list before repeating an unconfirmed addition.
+
 The owner may remove a Windows copy with `node dist/index.js forget skill` and `FORGET`. Other clients keep access. Revocation in MyLister on any connected list or in **Settings → Integrations** stops every copy.
 
 ## Other modes by explicit request only
@@ -183,6 +185,7 @@ Report the host/profile, installed absolute path, source revision, selected envi
 | Environment is pinned to production | Leave it unchanged. Use a separate staging profile pinned to `staging`. |
 | Pending approval or installation mismatch | Use the same key and persistent config directory, and review the fingerprint in API Keys. |
 | Invalid/expired/revoked key | Have the owner configure a valid staging key privately. Only legacy account-wide keys need a new enrollment. |
+| Interrupted Windows save or removal | Close all Skill processes using this folder. If an empty `windows-skill.id.busy` file remains after a crash, remove only that empty file, keep `windows-skill.id`, and check connection status before retrying. |
 | Lost/corrupt local identity | Preserve evidence; do not silently overwrite it. If unrecoverable, the owner revokes the old key and sets up a new key/installation. |
 | Unsupported encrypted API or locked/stale content | Verify the staging origin and account readiness; report the error. Never use a plaintext fallback or weaken TLS. |
 

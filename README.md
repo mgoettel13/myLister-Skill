@@ -76,6 +76,16 @@ node dist/index.js connect skill
 
 Paste the reusable key **once** at the hidden prompt and press Enter. Wait for confirmation that Windows Credential Manager saved it. Only a random reference goes in the folder.
 
+**Change a saved task key.** After choosing **Replace key** in MyLister, run
+`node dist/index.js update skill` with the original Windows profile and folder.
+Paste the new key at the hidden prompt. The Skill checks access before saving it.
+Cancellation or a failed check leaves the saved copy alone. This command can
+update the Windows copy even after MyLister has revoked the previous key.
+It cannot revoke a key or change a paired installation. Run
+`node dist/index.js show connection status` to check the result. If you use
+host storage instead, update `LISTER_STAGING_API_KEY` and restart the Skill.
+Check the list before repeating an unconfirmed task after switching keys.
+
 - **Forget on this computer** — Run `node dist/index.js forget skill` with the original profile and settings, then type `FORGET`. If Windows already removed the reusable key, this clears the leftover reference. Other clients keep access.
 - **Revoke everywhere** — In MyLister, open **API key** on any connected list or use **Settings → Integrations**, then revoke the key. If the key is lost or exposed, revoke it first.
 
