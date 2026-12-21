@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import nodeFetch, { Headers, Request, Response, type RequestInit } from 'node-fetch';
 import { loadIdentity } from './identity.js';
 import { trustedBaseUrl } from './configuration.js';
+import { INTEGRATION_LOCKED, isIntegrationKey } from './integration.js';
 import { unwrapKeyBytes, keyEnvelopeAdditionalData } from './crypto/keyEnvelope.js';
 import { createCollaboratorKeyTransfer } from './crypto/collaboratorKeyTransfer.js';
 import {
@@ -102,6 +103,7 @@ export function createSkillFetch(baseFetch: Fetch): Fetch {
       const { base, url, path } = safeBase(source);
       const headers = new Headers(init.headers ?? input?.headers);
       const apiKey = headers.get('x-api-key') ?? '';
+      if (isIntegrationKey(apiKey)) return json({ detail: INTEGRATION_LOCKED }, 423);
       const scope = createHash('sha256').update(`${base}\0${apiKey}`).digest('hex');
       if (apiKey) {
         const digest = createHash('sha256').update(apiKey).digest('hex');

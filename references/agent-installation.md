@@ -1,6 +1,8 @@
-# Install MyLister for Dot or OpenClaw
+# Install MyLister for Codex, Dot or OpenClaw
 
-Follow this guide when an operator asks you to install or update the generic MyLister skill. Finish installation and staging checks on the computer that will actually run its Node client. The skill name is `lister`; the repository is [mgoettel13/myLister-Skill](https://github.com/mgoettel13/myLister-Skill).
+Install or update the generic `lister` Skill on the computer that runs its Node client. The source repository is [mgoettel13/myLister-Skill](https://github.com/mgoettel13/myLister-Skill).
+
+**Staging preview for reusable keys.** Verify discovery first. For authorized synthetic tests, use a staging-issued key only with the default `https://lister-api-public-staging.up.railway.app` API. Keep local test keys local. Leave production and existing account-wide connections unchanged. If staging support is unavailable, stop and report that result.
 
 ## 1. Find the execution host and skills directory
 
@@ -17,49 +19,85 @@ Identify the host, OS user, active agent/profile, and whether commands run local
 
 1. Identify the active Gateway/profile, agent workspace, and command execution host. For remote Gateways, install on the relevant remote host, not merely on the computer showing its dashboard.
 2. Inspect the active configuration's agent workspace, state directory, and `skills.load.extraDirs`. Respect custom config/state locations; do not assume every profile uses `~/.openclaw`.
-3. Prefer `<active-workspace>/skills/lister` for this agent. For an intentionally shared installation, use `<active-state-directory>/skills/lister` (normally `~/.openclaw/skills/lister`). An explicitly configured extra skill root is also valid. Workspace skills can shadow shared copies of the same name; check which copy wins. See [OpenClaw loading order](https://docs.openclaw.ai/tools/skills#loading-order).
+3. For just one agent, use a complete checkout at `<active-workspace>/skills/lister`. For a packaged install available to agents sharing this configuration, follow the archive instructions below. The package can stay in its installation folder. Workspace skills can shadow other copies with the same name. See [OpenClaw loading order](https://docs.openclaw.ai/tools/skills#loading-order).
 4. If the agent has an explicit skills allowlist, add `lister` without replacing its other entries. Refresh discovery using the installed version's Skills controls, then use a fresh session to confirm the selected source. See [OpenClaw skills configuration](https://docs.openclaw.ai/tools/skills-config).
 
-Before writing, check for an existing `lister` skill at the chosen destination and other loaded copies with that name. Update the intended installation; preserve local changes and report conflicts instead of overwriting them. Dot and OpenClaw should have separate API keys and private configuration directories even when they run as the same OS user.
+Before writing, check for existing copies of `lister`. Preserve local changes and update only the intended installation. Dot and OpenClaw may share a reusable key when the owner wants the same permissions and revocation for both. Keep private configuration folders separate.
 
-## 2. Install the complete repository
+## 2. Install the client
 
-Use Git, Node.js **22.13 or later**, and npm in the actual execution environment. Check `node --version` and `npm --version`. In PowerShell, use `npm.cmd` if script execution policy blocks `npm.ps1`.
+Check `node --version` and `npm --version` on the execution host, including inside the container if applicable. Use Node.js **22.13 or later**. On Windows, use `npm.cmd` if PowerShell blocks `npm.ps1`. Pick one path below.
 
-Set `skills_root` or `$skillsRoot` to the absolute root discovered above. The following commands are for a **new, absent destination**.
+### Prebuilt npm archive
 
-**Linux/macOS shell:**
+Verify the approved archive and its release information. Start in a new private installation folder outside any existing project. Substitute the actual path to the archive.
 
 ```sh
-set -eu
-mkdir -p -- "$skills_root"
-lister_install="$skills_root/lister"
-git clone https://github.com/mgoettel13/myLister-Skill.git "$lister_install"
-cd -- "$lister_install"
-npm ci
-node -e "if (!require('node:fs').existsSync('dist/index.js')) process.exit(1); console.log('MyLister client built')"
+npm install --prefix . /path/to/lister-skill-2.0.0.tgz
+cd node_modules/lister-skill
 ```
 
-**Windows PowerShell:**
+This is the working directory for the commands below. The package includes compiled JavaScript and omits the TypeScript source. **Do not run `npm ci` or rebuild here.** Keep the parent `node_modules` tree intact so Node can resolve dependencies. Configure the host to load this package’s `SKILL.md` using its supported skill discovery mechanism. Verify discovery separately. If the host requires a standalone folder in a specific skill root, use the complete source path below instead.
 
-```powershell
-$listerInstall = Join-Path $skillsRoot 'lister'
-New-Item -ItemType Directory -Path $skillsRoot -Force -ErrorAction Stop | Out-Null
-git clone https://github.com/mgoettel13/myLister-Skill.git $listerInstall
-if ($LASTEXITCODE -ne 0) { throw 'Clone failed' }
-Set-Location -LiteralPath $listerInstall -ErrorAction Stop
-npm.cmd ci
-if ($LASTEXITCODE -ne 0) { throw 'Install/build failed' }
-if (-not (Test-Path -LiteralPath 'dist/index.js')) { throw 'Client was not built' }
+**OpenClaw package setup.** Append the absolute path ending in `node_modules/lister-skill` to [`skills.load.extraDirs`](https://docs.openclaw.ai/tools/skills-config). Keep existing entries. Point only to this package, never the whole dependency folder. Agents using that configuration can discover the instructions. Configure any credentials separately on the intended execution host.
+
+Run [`openclaw skills info lister --json`](https://docs.openclaw.ai/cli/skills) from the intended workspace. Check that `eligible` and `modelVisible` are true and `filePath` points to the installed package's `SKILL.md`. A different path means another copy won. If disabled, missing or shadowed, stop before entering a key. Confirm the intended copy and any access restrictions with the owner. Run `node dist/index.js help` from the verified `baseDir` and check for the reusable key and retry commands.
+
+### Complete source checkout
+
+Use a verified checkout of the requested revision in the intended `lister` folder. Before updating a Git installation, check the origin, local changes and current commit. Compare the remote `main` revision separately when online and authorized.
+
+```sh
+git status --short --branch
+git rev-parse HEAD
+git ls-remote --heads origin main
 ```
 
-`npm ci` runs the prepare build. Install development dependencies for this build; do not use `--omit=dev` or `--ignore-scripts` for source installation. Copying only `SKILL.md` leaves the client missing.
+GitHub `main` can lag the preview. Confirm the intended commit includes the reusable-key client before relying on it. A package version alone cannot establish that. Do not replace a preview checkout with an older release. Only fast-forward a clean checkout when the requested update is verified. Preserve the private configuration folder.
 
-For an existing Git installation, verify its origin is this repository and check for local changes. Fast-forward its clean `main` checkout with `git pull --ff-only`, then run `npm ci` again. Preserve the private configuration directory during updates. If the checkout is modified or diverged, report the specific conflict before replacing anything.
+From the complete source directory containing `src`, `package.json` and `package-lock.json`, run `npm ci` with development dependencies and lifecycle scripts enabled. The prepare script builds the client. Keep optional dependencies installed for Windows storage.
 
-Run subsequent commands in the installed directory, or use the absolute path to `dist/index.js`. When OpenClaw uses a sandbox/container, build and check Node inside that execution environment; a successful host installation does not prove the sandbox can run it.
+### Verify either installation
 
-## 3. Configure credentials privately
+From the installed Skill directory, check the entry point and instructions without loading credentials.
+
+```sh
+node -e "const fs = require('node:fs'); for (const f of ['dist/index.js','SKILL.md']) if (!fs.existsSync(f)) throw Error('Missing ' + f)"
+node dist/index.js help
+```
+
+The offline help should identify the reusable API key preview. If it only shows the older commands, check the installed revision before connecting. For Codex, follow the [local discovery instructions](https://developers.openai.com/codex/skills/). A workspace can link its `.agents/skills/lister` directory to the complete installed package.
+
+Start a fresh task and verify which `SKILL.md` the host actually loads. Record its absolute path and the approved source revision or archive identifier. Copying the instructions alone leaves the client missing.
+
+Maintainers with the Codex CLI can run `npm run test:package -- --codex` from the built source checkout. It installs the archive in a temporary folder, checks discovery in an isolated Codex profile and runs offline help through the workspace link. It leaves existing installations alone.
+
+For the OpenClaw check, use a Node version supported by both clients. Set `MYLISTER_TEST_OPENCLAW` to the absolute path of a trusted installed `openclaw.mjs` and run `npm run test:package -- --openclaw`. The test uses a temporary profile, loads the package directly, checks for an older workspace copy and verifies that disabling the Skill hides it from the model. Tested with OpenClaw 2026.12.16 and Node 24.22.1. No Gateway, model or account connection is required.
+
+## 3. Connect one reusable key when supported
+
+The owner can reuse a key or create one under **API key** in a list or **Settings → Integrations**. Review the selected list names, permissions and expiry. All tools using the same key get the same access. MyLister decrypts selected task text for read-enabled tools. New lists remain private.
+
+Keep the default staging API and set `LISTER_ENVIRONMENT=staging`. Choose **one** method.
+
+- **Host secret** — The owner enters the key once in the private `LISTER_STAGING_API_KEY` setting of the service running Node. Leave `LISTER_SKILL_STORAGE` unset.
+- **[Windows Credential Manager](../README.md#save-a-key-on-windows)** — Use a personal Windows profile. Both the host and setup terminal require `LISTER_ENVIRONMENT=staging`, `LISTER_SKILL_STORAGE=windows` and the same absolute private `LISTER_CONFIG_DIR` under Local AppData. Leave host keys and URL overrides unset. The owner runs `node dist/index.js connect skill` in a private terminal, pastes once at the hidden prompt and waits for save confirmation. Windows may sync credentials. Without Windows storage, the terminal prompt performs a one-time check only.
+
+Keep credentials out of chat, commands, shell history, screenshots and reports. If private entry is unavailable, report setup as pending.
+
+Restart the Skill and run `node dist/index.js show connection status` in a fresh task. Report the list count, permissions and expiry only if verified. **Stop here.** Skip pairing, passkey approval and account-wide enrollment. Never read or change tasks during installation or use a broader credential after denial. Earlier connection-only keys check status only. See [selected task commands](../README.md#work-with-selected-tasks-in-staging) for separate user requests.
+
+After replacing a reusable task key in MyLister, run `node dist/index.js update skill` with the original Windows profile and folder. Paste the new key at the hidden prompt. For host storage, replace the host secret and restart. Check connection status before using the key. Check the list before repeating an unconfirmed addition.
+
+The owner may remove a Windows copy with `node dist/index.js forget skill` and `FORGET`. Other clients keep access. Revocation in MyLister on any connected list or in **Settings → Integrations** stops every copy.
+
+## Other modes by explicit request only
+
+**Optional installation-bound Skill preview.** Use the private directory and staging pin below. For an owner who explicitly chooses [one paste on Windows](../README.md#save-a-key-on-windows), use a private directory under Local AppData and `LISTER_SKILL_STORAGE=windows` in the same personal Windows profile. Windows may sync saved credentials. Leave the host key setting empty in this mode and skip the environment-key check in step 4.
+
+The owner runs `node dist/index.js pair skill` in a private local terminal on the intended host. They open its link and check the account and the first eight fingerprint characters in Settings → Integrations. If they match, enter the last eight characters from the terminal in Settings, approve once, and paste the issued key at the hidden prompt within ten minutes. Only host-managed installs need that credential in the staging secret setting as well. Keep the private directory unchanged. If an interactive terminal is unavailable, stop before pairing. Never pipe a key or put it in chat or command arguments. Restart the Skill, run `node dist/index.js show connection status` and stop. No list access is available in this preview.
+
+**Existing account-wide access**
 
 Have the user create a **new staging API key for this installation** in [MyLister staging](https://listerbeta.up.railway.app) → **Settings → API Keys**, with a recognizable name such as `Dot staging` or `OpenClaw staging`. Reuse that installation's existing key when updating it.
 
@@ -94,9 +132,9 @@ Use the active Gateway/profile's CLI context; check the installed version's `ope
 
 Protected `secret` entries can supply opaque egress placeholders instead. As a consequence of [MyLister's local key derivation](https://github.com/mgoettel13/myLister-Skill/blob/main/src/identity.ts), an egress-only placeholder is insufficient for this client, even if an HTTPS proxy later substitutes a valid authentication header. See [stored-credential behavior](https://docs.openclaw.ai/tools/secrets#using-a-stored-credential). Do not disable the host's security controls to bypass this distinction. The Node process needs the actual credential; environment delivery keeps it out of chat, but does not make it unreadable to every command with the same execution authority.
 
-## 4. Verify staging selection without revealing the key
+## 4. Verify the account-wide staging configuration
 
-Run this from the installed directory in the **same execution context** that will run normal skill commands:
+For an existing host-managed account-wide installation only, run the following in the same execution environment.
 
 ```sh
 node --input-type=module -e "import { initialConfiguration } from './dist/configuration.js'; const c = initialConfiguration(); console.log(JSON.stringify({environment:c.environment,baseUrl:c.baseUrl,keyConfigured:Boolean(c.apiKey)}));"
@@ -106,7 +144,9 @@ Expected output has `environment: "staging"`, `baseUrl: "https://lister-api-publ
 
 If the key is absent, repair the secret delivery on the actual host/profile/container. Do not copy a production key into the staging variable. Keep `LISTER_ENVIRONMENT=staging` for this staging installation; it intentionally prevents accidental switches to production.
 
-## 5. Enroll and obtain the owner's approval
+## 5. Enroll account-wide keys and obtain the owner's approval
+
+Only when the owner requested this legacy mode, run the following from the installed Skill folder.
 
 ```sh
 node dist/index.js switch to staging
@@ -119,9 +159,9 @@ The user performs the passkey step themselves. Never request their passkey, reco
 
 Do not create another API key, delete local identity files, or repeat enrollment from a different config directory while approval is pending. Retry with the same installation, key, origin, and configuration directory.
 
-## 6. Confirm completion from a fresh task/session
+## 6. Confirm account-wide access from a fresh task
 
-After approval, run:
+After approval, run the following checks.
 
 ```sh
 node dist/index.js show connection status
@@ -139,11 +179,13 @@ Report the host/profile, installed absolute path, source revision, selected envi
 | Symptom | Agent action |
 | --- | --- |
 | Skill missing or wrong implementation selected | Inspect effective catalog, source precedence, allowlist and execution host; refresh/start a fresh task. Preserve other installations. |
-| `dist/index.js` missing | Run `npm ci` in the complete repository with build dependencies enabled. |
+| `dist/index.js` missing | Reinstall the approved archive from its parent installation folder, or run `npm ci` only in a complete source checkout. |
+| Reusable preview unavailable | Report hosted support as pending. Never switch modes or environments to continue. |
 | Key present in an operator terminal but missing in the task | Fix launcher/service/container injection; check with the redacted configuration command above. The client does not automatically load `.env` files. |
-| Environment is pinned to production | Correct the host's non-secret `LISTER_ENVIRONMENT` setting to `staging`; do not bypass the pin. |
+| Environment is pinned to production | Leave it unchanged. Use a separate staging profile pinned to `staging`. |
 | Pending approval or installation mismatch | Use the same key and persistent config directory, and review the fingerprint in API Keys. |
-| Invalid/expired/revoked key | Have the user configure a valid staging key privately. A replacement key is a new enrollment. |
+| Invalid/expired/revoked key | Have the owner configure a valid staging key privately. Only legacy account-wide keys need a new enrollment. |
+| Interrupted Windows save or removal | Close all Skill processes using this folder. If an empty `windows-skill.id.busy` file remains after a crash, remove only that empty file, keep `windows-skill.id`, and check connection status before retrying. |
 | Lost/corrupt local identity | Preserve evidence; do not silently overwrite it. If unrecoverable, the owner revokes the old key and sets up a new key/installation. |
 | Unsupported encrypted API or locked/stale content | Verify the staging origin and account readiness; report the error. Never use a plaintext fallback or weaken TLS. |
 

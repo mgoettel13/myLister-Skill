@@ -1,7 +1,7 @@
 {
   "name": "lister",
   "version": "2.0.0",
-  "description": "Natural language task management with MyLister.dev",
+  "description": "Manage MyLister tasks and priorities. Use help for the staging preview of reusable API keys.",
   "main": "dist/index.js",
-  "commands": ["add", "get", "list", "mark", "remove", "update", "move", "note", "comment", "reminder", "project", "priority", "export", "email", "send", "attachment", "upload", "health", "version", "set", "environment", "env", "staging", "production", "api", "key", "setup", "status"]
+  "commands": ["help", "connect", "forget", "show", "read", "complete", "add", "retry", "get", "list", "mark", "remove", "update", "move", "note", "comment", "reminder", "project", "priority", "export", "email", "send", "attachment", "upload", "health", "version", "set", "environment", "env", "staging", "production", "api", "key", "setup", "status", "pair"]
 }

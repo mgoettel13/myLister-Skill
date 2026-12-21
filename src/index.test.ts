@@ -1394,6 +1394,25 @@ describe('handleCommand — integration (mocked fetch)', () => {
 
   // --- Unknown/default path ---
 
+  it('explains setup in chat without prompting or echoing a supplied key', async () => {
+    const help = await handleCommand('help skill');
+    assert.equal(help, await handleCommand('connect skill'));
+    assert.match(help, /staging preview/);
+    assert.match(help, /staging-issued key with the default staging API/);
+    assert.match(help, /LISTER_ENVIRONMENT=staging/);
+    const synthetic = 'mlr2_' + 'a'.repeat(43);
+    const answer = await handleCommand('help skill ' + synthetic);
+    assert.match(answer, /out of commands and chat/);
+    assert.ok(!answer.includes(synthetic));
+  });
+
+  it('a numbered priority view never uses account-wide credentials', async () => {
+    for (const command of ['show my priorities for list 2', 'read my priorities for list -1',
+      'show my priorities for list', 'show my priorities for  list 2']) {
+      assert.match(await handleCommand(command), /needs a selected task key/);
+    }
+  });
+
   it('returns help text for unknown intent', async () => {
     const result = await handleCommandFn('Hello world');
     assert.ok(result.includes("didn't understand"));

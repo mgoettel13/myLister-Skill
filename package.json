@@ -7,18 +7,23 @@
   "scripts": {
     "build": "tsc",
     "prepare": "npm run build",
-    "test": "node --experimental-vm-modules --test dist/*.test.js"
+    "test": "node --experimental-vm-modules --test dist/*.test.js",
+    "test:package": "node scripts/verify-packed.mjs"
   },
   "keywords": ["openclaw", "codex", "skill", "lister", "task-management"],
   "engines": { "node": ">=22.13.0" },
-  "files": ["dist", "!dist/**/*.test.*", "SKILL.md", "README.md", "references", "skill.json"],
+  "files": ["dist", "!dist/**/*.test.*", "SKILL.md", "README.md", "references", "skill.json", "agents/openai.yaml"],
   "author": "Larry",
   "license": "MIT",
   "dependencies": {
-    "node-fetch": "^3.3.2"
+    "node-fetch": "^3.3.2",
+    "oauth4webapi": "3.8.9"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
     "typescript": "^5.3.3"
+  },
+  "optionalDependencies": {
+    "@napi-rs/keyring": "2.1.3"
   }
 }
