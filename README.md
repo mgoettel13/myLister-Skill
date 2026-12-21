@@ -2,7 +2,7 @@
 
 Use one MyLister key in the Skill and other trusted tools that need the same lists and permissions. Local package discovery has been tested with Codex and OpenClaw. Dot still needs verification on a connected computer. See the [installation guide](references/agent-installation.md).
 
-**Local preview only.** Reusable keys are unavailable on hosted staging. Use synthetic data in the isolated test environment. You can install the client now. Wait for hosted support before connecting it to staging. Leave production and existing account-wide connections unchanged.
+**Staging preview.** Use synthetic accounts and tasks only. Once the staging service enables reusable keys, create a key there and use the default staging API. Keep local test keys local. Leave production and existing account-wide connections unchanged.
 
 ## Install
 

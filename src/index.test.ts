@@ -1397,7 +1397,9 @@ describe('handleCommand — integration (mocked fetch)', () => {
   it('explains setup in chat without prompting or echoing a supplied key', async () => {
     const help = await handleCommand('help skill');
     assert.equal(help, await handleCommand('connect skill'));
-    assert.match(help, /local preview only/);
+    assert.match(help, /staging preview/);
+    assert.match(help, /staging-issued key with the default staging API/);
+    assert.match(help, /LISTER_ENVIRONMENT=staging/);
     const synthetic = 'mlr2_' + 'a'.repeat(43);
     const answer = await handleCommand('help skill ' + synthetic);
     assert.match(answer, /out of commands and chat/);

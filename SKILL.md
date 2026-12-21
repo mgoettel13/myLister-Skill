@@ -1,6 +1,6 @@
 ---
 name: lister
-description: Use for MyLister tasks, priorities, lists and connection setup. Includes a local reusable API key preview for selected tasks and existing account connections for notebooks, projects, notes, contacts and exports.
+description: Use for MyLister tasks, priorities, lists and connection setup. Includes a staging preview of reusable API keys for selected tasks and existing account connections for notebooks, projects, notes, contacts and exports.
 ---
 
 # MyLister
@@ -14,9 +14,9 @@ Use the bundled Node.js client on the execution host. Requires Node.js 22.13 or 
 
 For setup questions, run `node dist/index.js help` from the installed Skill directory. This works offline without opening the user's settings. Confirm it identifies the reusable API key preview. Stop if it shows only older setup instructions.
 
-**Local preview only.** Hosted staging does not yet support this connection. Use only synthetic data in the isolated test environment. Report hosted access as pending. Do not send preview credentials to a live service, change production settings or switch an existing account-wide installation.
+**Staging preview.** Use only authorized synthetic accounts and tasks. When enabled, use a staging-issued key with the default staging API. Keep local test keys local. Never switch to production or an existing account-wide installation if the check fails.
 
-### Once hosted staging supports reusable keys
+### Connect a reusable key on staging
 
 Start with the owner's reusable key. Skip `pair skill`, `setup encryption` and passkey enrollment. Each trusted tool saves its own copy. All copies share access, limits and revocation. MyLister decrypts the selected task text for tools with read permission. New lists stay private.
 

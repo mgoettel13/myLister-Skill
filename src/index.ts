@@ -25,13 +25,14 @@ import { PAIRED_LOCKED, skillStatus } from './skill-pairing.js';
 import { connectInTerminal, pairInTerminal, forgetInTerminal, updateInTerminal } from './pairing-terminal.js';
 import { windowsStatus, windowsSelectedCommand } from './windows-pairing.js';
 
-const skillHelp = `MyLister | Reusable API key (local preview only)
+const skillHelp = `MyLister | Reusable API key (staging preview)
 Usage: node dist/index.js <command>
 
-Hosted staging is pending. Use only isolated synthetic tests for now.
+Use synthetic accounts and tasks only. Keep local test keys local.
 Keep the key out of chat and commands. No pairing or passkey is needed.
 
-When staging is ready, set LISTER_ENVIRONMENT=staging and choose one method.
+When enabled, use a staging-issued key with the default staging API.
+Set LISTER_ENVIRONMENT=staging and choose one method.
   Host secret     Save the key once in LISTER_STAGING_API_KEY.
   Windows         Follow README.md to configure private Windows storage first.
                   Run "connect skill" in a private local terminal and paste when prompted.

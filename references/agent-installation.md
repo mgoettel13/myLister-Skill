@@ -2,7 +2,7 @@
 
 Install or update the generic `lister` Skill on the computer that runs its Node client. The source repository is [mgoettel13/myLister-Skill](https://github.com/mgoettel13/myLister-Skill).
 
-**Reusable keys are a local preview.** Hosted staging is unavailable for this mode. Install the approved client, verify discovery and report hosted access as pending. Use only synthetic data in the isolated local test environment. Never send a preview key to a live endpoint or change production. Existing account-wide installations keep their current setup.
+**Staging preview for reusable keys.** Verify discovery first. For authorized synthetic tests, use a staging-issued key only with the default `https://lister-api-public-staging.up.railway.app` API. Keep local test keys local. Leave production and existing account-wide connections unchanged. If staging support is unavailable, stop and report that result.
 
 ## 1. Find the execution host and skills directory
 
