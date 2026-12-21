@@ -102,12 +102,15 @@ async function requestIntegration(key: string, transport: typeof nodeFetch, requ
         ...(body ? { 'Content-Type': 'application/json' } : {}) },
     });
     if (response.status === 409 && request.kind === 'complete') return rejected(TASK_CHANGED);
+    if (response.status === 429) return rejected(body
+      ? '❌ Too many requests. The change could not be confirmed. No retry was made. Wait a minute and check MyLister before trying again.'
+      : '❌ Too many requests. Wait a minute before trying again. Apps using the same API key share its request limit.');
     if (body && response.status !== 200) return rejected(UNCONFIRMED);
     if (response.status === 401) return rejected(INVALID_KEY);
     if (response.status === 403 && request.kind === 'priorities') return rejected('❌ Priority access denied. Check the key’s priority approval in Settings → Integrations.');
     if (response.status === 403) return rejected('❌ Connection denied. Check the key’s permissions and status in Settings → Integrations.');
     if (response.status === 404) return rejected('❌ The integration preview is unavailable on staging. Check that it is enabled before retrying.');
-    if (response.status === 429 || response.status >= 500) return rejected('❌ Staging is busy or unavailable. Try checking the connection again later.');
+    if (response.status >= 500) return rejected('❌ Staging is busy or unavailable. Try checking the connection again later.');
     if (response.status !== 200 || response.redirected || !/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) return rejected(body ? UNCONFIRMED : INVALID_CONTEXT);
     return { data: await response.json() };
   } catch {

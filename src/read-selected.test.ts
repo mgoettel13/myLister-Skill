@@ -290,6 +290,24 @@ test('invalid commands and unrelated keys are rejected before making any request
   assert.equal(h.calls.length, 0);
 });
 
+test('a temporary limit stops reads and changes without exposing results or retrying', async () => {
+  const limit = () => json({ error: key }, 429);
+  for (const replies of [[limit()], [context, page, limit()]]) {
+    const h = mock(...replies);
+    const result = await readSelectedTasks(api, key, h.transport);
+    assert.match(result, /Wait a minute.*same API key/);
+    assert.ok(!result.includes(key) && !result.includes('Find my keys'));
+    assert.equal(h.paths.length, replies.length);
+  }
+  for (const action of ['add', 'complete']) {
+    const h = action === 'add' ? commands(editable, limit()) : commands(editable, revisionPage, limit());
+    const result = await h.run(action === 'add' ? add + 'Private text' : complete + '0');
+    assert.match(result, /could not be confirmed.*No retry.*check MyLister/);
+    assert.ok(!result.includes(key) && !result.includes('Private text'));
+    assert.equal(h.writes().length, 1);
+  }
+});
+
 test('uncertain writes are never retried, leaked or mistaken for success', async () => {
   for (const bad of [json({ error: key }, 307), json(added, 201), json({ error: key }, 500), new Error(key),
     { ...added, listId: second }, { ...added, extra: key }, { ...added, added: false }, completed]) {

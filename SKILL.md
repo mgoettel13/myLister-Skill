@@ -34,6 +34,7 @@ Never request credentials in chat, include them in commands, or log them.
 - Use `add selected task to <list ID>: <text>` for one specified approved list. Use `add selected task: <text>` only if exactly one list is approved. Use one nonblank line up to 4,096 UTF-8 bytes.
 - Use `complete selected task <task ID> in <list ID> revision <number>` with the exact displayed identifiers and revision. Append ` from priorities` if shown in the priorities view. Never guess a target or substitute a new revision. Ask the user to identify the task if ambiguous.
 - Never automatically retry a change. If a result is uncertain, report it and check MyLister before any new request. An additional add command can create a duplicate.
+- When a request is limited, let the user know to wait a minute. Tools using the same key share its request limit. Discard partial results and keep the existing key.
 
 ## Other connection modes
 
