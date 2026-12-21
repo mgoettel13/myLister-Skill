@@ -209,6 +209,49 @@ test('one reusable paste works across independent folders without pairing or a s
   assert.equal(h.state.requests, 6);
 });
 
+test('only confirmed forget clears a missing reusable Windows credential and allows reconnect', async t => {
+  const { h, connect, status } = reusable(t);
+  assert.match(await connect(), /Windows Credential Manager saved/);
+  h.credentials.clear();
+  const id = readFileSync(h.marker, 'utf8');
+  assert.match(await status(), /^❌/);
+  assert.match(await connect(), /already exists/);
+  assert.match(await forgetWindows(api, async () => false, h.provider), /Cancelled/);
+  assert.equal(readFileSync(h.marker, 'utf8'), id);
+  assert.match(await forgetWindows(api, async value => value === id, h.provider), /Removed its local reference/);
+  assert.deepEqual(readdirSync(h.folder), []);
+  assert.match(await connect(), /Windows Credential Manager saved/);
+  assert.notEqual(readFileSync(h.marker, 'utf8'), id);
+  assert.match(await status(), /connection verified/);
+});
+
+test('an absent selected task key needs an accessible store and unchanged reference through confirmation', async t => {
+  const h = fixture(t);
+  const key = 'mlr2_' + randomBytes(32).toString('base64url');
+  const { installationId, ...grant } = h.grant();
+  const transport = async () => new ApiResponse(JSON.stringify({ ...grant, contentReady: true }),
+    { headers: { 'Content-Type': 'application/json' } });
+  assert.match(await connectWindows(api, async () => key, transport, h.provider), /Windows Credential Manager saved/);
+  const id = readFileSync(h.marker, 'utf8');
+  h.credentials.clear();
+  const confirm = async (value: string) => value === id;
+  const store = await h.provider();
+  const inaccessible = async () => (target: string) => ({ ...store(target),
+    async deleteCredential() { throw new Error('Locked'); } });
+  assert.match(await forgetWindows(api, confirm, inaccessible), /^❌/);
+  const inconsistent = async () => (target: string) => ({ ...store(target), async getPassword() { return key; } });
+  assert.match(await forgetWindows(api, confirm, inconsistent), /^❌/);
+  assert.equal(readFileSync(h.marker, 'utf8'), id);
+  const fresh = 'rdr-' + 'd'.repeat(64);
+  const changed = async () => (target: string) => ({ ...store(target),
+    async getPassword() { writeFileSync(h.marker, fresh); return null; } });
+  assert.match(await forgetWindows(api, confirm, changed), /^❌/);
+  assert.equal(readFileSync(h.marker, 'utf8'), fresh);
+  writeFileSync(h.marker, id);
+  assert.match(await forgetWindows(api, confirm, h.provider), /Removed its local reference/);
+  assert.deepEqual(readdirSync(h.folder), []);
+});
+
 test('a reusable key is saved only after a successful check and never replaces an existing pairing', async t => {
   const { h, prompt, transport, connect } = reusable(t);
   assert.match(await connectWindows(PRODUCTION_BASE_URL, prompt, transport, h.provider), /^❌/);

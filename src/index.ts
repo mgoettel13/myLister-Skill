@@ -2482,7 +2482,13 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       console.log(result);
       if (!result.startsWith('✅')) process.exitCode = 1;
     }).catch(() => { console.error('Could not complete the Skill connection request.'); process.exitCode = 1; });
-  } else handleCommand(input).then(console.log).catch(console.error);
+  } else handleCommand(input).then(result => {
+    console.log(result);
+    if (/^(?:❌|🔒|❓)/u.test(result)) process.exitCode = 1;
+  }).catch(() => {
+    console.error('Could not complete the Skill command.');
+    process.exitCode = 1;
+  });
 }
 
 export default handleCommand;

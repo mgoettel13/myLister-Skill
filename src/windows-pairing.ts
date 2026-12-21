@@ -179,11 +179,19 @@ export async function forgetWindows(baseUrl: string, confirm: (id: string) => Pr
     const id = await storageId(marker);
     if (!id) return missing;
     if (!await confirm(id)) return 'Cancelled. No changes made.';
-    if (await storageId(marker) !== id) return invalid;
-    const credential = entry(await provider(), directory, id);
-    if (!await credential.deleteCredential()) return invalid;
-    if (await credential.getPassword() !== null || await storageId(marker) !== id) return invalid;
+    const unchanged = async () => allowed(baseUrl) && directory === (await location(false)).directory
+      && await storageId(marker) === id;
+    if (!await unchanged()) return invalid;
+    const store = await provider();
+    if (!await unchanged()) return invalid;
+    const credential = entry(store, directory, id);
+    const removed = await credential.deleteCredential();
+    // The native store returns false for an absent entry and throws on failure.
+    // Only reusable keys have disposable references. Keep paired installation markers.
+    if (removed !== true && !(removed === false && /^(?:api|rdr)-/.test(id))) return invalid;
+    if (await credential.getPassword() !== null || !await unchanged()) return invalid;
     await unlink(marker);
+    if (!removed) return '✅ No matching Windows key was found. Removed its local reference. Revoke access separately in Settings → Integrations.';
     return '✅ Windows no longer remembers this Skill key. Revoke the connection separately in Settings → Integrations.';
   } catch { return '❌ Could not confirm removal. Revoke the connection in Settings → Integrations.'; }
 }
