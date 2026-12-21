@@ -1,6 +1,6 @@
 ---
 name: lister
-description: Manage MyLister lists, notebooks, projects, tasks, notes, priorities, contacts, and exports through its public API, including client-side encrypted accounts. Use the bundled CLI from Dot, OpenClaw, or another agent host.
+description: Use for MyLister tasks, priorities, lists and connection setup. Includes a local reusable API key preview for selected tasks and existing account connections for notebooks, projects, notes, contacts and exports.
 ---
 
 # MyLister
@@ -12,9 +12,13 @@ Use the bundled Node.js client on the execution host. Requires Node.js 22.13 or 
 
 ## First use with a reusable key
 
+For setup questions, run `node dist/index.js help` from the installed Skill directory. This works offline without opening the user's settings. Confirm it identifies the reusable API key preview. Stop if it shows only older setup instructions.
+
 **Local preview only.** Hosted staging does not yet support this connection. Use only synthetic data in the isolated test environment. Report hosted access as pending. Do not send preview credentials to a live service, change production settings or switch an existing account-wide installation.
 
-When available, start with the owner's reusable key. Skip `pair skill`, `setup encryption` and passkey enrollment. Use the same key across trusted tools only if all need identical access. MyLister decrypts the selected task text for tools with read permission. New lists stay private.
+### Once hosted staging supports reusable keys
+
+Start with the owner's reusable key. Skip `pair skill`, `setup encryption` and passkey enrollment. Each trusted tool saves its own copy. All copies share access, limits and revocation. MyLister decrypts the selected task text for tools with read permission. New lists stay private.
 
 1. If a key is needed, the owner chooses **API key** in a list or **Settings → Integrations**, reviews lists, permissions and expiry, then creates the key.
 2. Keep the default staging API and set `LISTER_ENVIRONMENT=staging`. Choose one private method. For host-managed storage the owner enters the key once in `LISTER_STAGING_API_KEY`. For [Windows storage](README.md#save-a-key-on-windows), both host and terminal require the staging pin, `LISTER_SKILL_STORAGE=windows` and an absolute private `LISTER_CONFIG_DIR` under Local AppData. Leave host keys and URL overrides unset. The owner runs `node dist/index.js connect skill` and pastes once at its hidden prompt. Windows may sync credentials. Without storage this command only checks the key once.

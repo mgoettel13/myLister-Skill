@@ -1,0 +1,4 @@
+interface:
+  display_name: "MyLister"
+  short_description: "Manage tasks and preview reusable API key setup"
+  default_prompt: "Use $lister to check the installed version offline and explain how to connect with one API key."

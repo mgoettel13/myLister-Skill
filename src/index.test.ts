@@ -1394,6 +1394,16 @@ describe('handleCommand — integration (mocked fetch)', () => {
 
   // --- Unknown/default path ---
 
+  it('explains setup in chat without prompting or echoing a supplied key', async () => {
+    const help = await handleCommand('help skill');
+    assert.equal(help, await handleCommand('connect skill'));
+    assert.match(help, /local preview only/);
+    const synthetic = 'mlr2_' + 'a'.repeat(43);
+    const answer = await handleCommand('help skill ' + synthetic);
+    assert.match(answer, /out of commands and chat/);
+    assert.ok(!answer.includes(synthetic));
+  });
+
   it('returns help text for unknown intent', async () => {
     const result = await handleCommandFn('Hello world');
     assert.ok(result.includes("didn't understand"));

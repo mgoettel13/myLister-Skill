@@ -1,4 +1,4 @@
-# Install MyLister for Dot or OpenClaw
+# Install MyLister for Codex, Dot or OpenClaw
 
 Install or update the generic `lister` Skill on the computer that runs its Node client. The source repository is [mgoettel13/myLister-Skill](https://github.com/mgoettel13/myLister-Skill).
 
@@ -59,9 +59,14 @@ From the installed Skill directory, check the entry point and instructions witho
 
 ```sh
 node -e "const fs = require('node:fs'); for (const f of ['dist/index.js','SKILL.md']) if (!fs.existsSync(f)) throw Error('Missing ' + f)"
+node dist/index.js help
 ```
 
+The offline help should identify the reusable API key preview. If it only shows the older commands, check the installed revision before connecting. For Codex, follow the [local discovery instructions](https://developers.openai.com/codex/skills/). A workspace can link its `.agents/skills/lister` directory to the complete installed package.
+
 Start a fresh task and verify which `SKILL.md` the host actually loads. Record its absolute path and the approved source revision or archive identifier. Copying the instructions alone leaves the client missing.
+
+Maintainers with the Codex CLI can run `npm run test:package -- --codex` from the built source checkout. It installs the archive in a temporary folder, checks discovery in an isolated Codex profile and runs offline help through the workspace link. It leaves existing installations alone.
 
 ## 3. Connect one reusable key when supported
 

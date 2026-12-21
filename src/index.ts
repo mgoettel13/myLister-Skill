@@ -13,6 +13,7 @@
  * - "Add note to item 123: remember to call back"
  */
 
+import { realpathSync, writeSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import nodeFetch, { FormData, fileFrom } from 'node-fetch';
 import { configuredApiKey, configuredBaseUrl, environmentFor, initialConfiguration, saveEnvironment, trustedBaseUrl, validateBaseUrl } from './configuration.js';
@@ -23,6 +24,42 @@ import { INTEGRATION_LOCKED, SELECTED_HELP, integrationStatus, isIntegrationKey,
 import { PAIRED_LOCKED, skillStatus } from './skill-pairing.js';
 import { connectInTerminal, pairInTerminal, forgetInTerminal } from './pairing-terminal.js';
 import { windowsStatus, windowsSelectedCommand } from './windows-pairing.js';
+
+const skillHelp = `MyLister | Reusable API key (local preview only)
+Usage: node dist/index.js <command>
+
+Hosted staging is pending. Use only isolated synthetic tests for now.
+Keep the key out of chat and commands. No pairing or passkey is needed.
+
+When staging is ready, set LISTER_ENVIRONMENT=staging and choose one method.
+  Host secret     Save the key once in LISTER_STAGING_API_KEY.
+  Windows         Follow README.md to configure private Windows storage first.
+                  Run "connect skill" in a private local terminal and paste when prompted.
+                  Without storage, this only checks the key once.
+
+Restart the Skill. Run "show connection status" to check access without reading tasks.
+  show selected tasks     Read decrypted tasks on the chosen lists
+  show my priorities      Read priority tasks when allowed
+  add selected task: Buy milk     Add to a single approved list when allowed
+
+Use "forget skill" to remove a saved Windows copy. Revoke in MyLister to stop all copies.
+See SKILL.md for multiple lists, completion and existing account connections.`;
+const isHelp = (input: string) => /^(?:help(?: skill)?|--help|-h)$/i.test(input.trim());
+function invokedDirectly(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  const current = fileURLToPath(import.meta.url);
+  if (entry === current) return true;
+  // A workspace can link to the installed package. Node resolves the module but keeps argv linked.
+  try { return realpathSync(entry) === current; }
+  catch { return false; }
+}
+const cliInput = invokedDirectly() ? process.argv.slice(2).join(' ') : undefined;
+// Help must work before configuration, even if a previous installation left invalid settings.
+if (cliInput !== undefined && (!cliInput || isHelp(cliInput))) {
+  writeSync(1, skillHelp + '\n');
+  process.exit(cliInput ? 0 : 1);
+}
 
 const fetch = createSkillFetch(nodeFetch);
 const initial = initialConfiguration();
@@ -1858,7 +1895,7 @@ export async function handleCommand(input: string): Promise<string> {
   if (/ml[irs]2_[A-Za-z0-9_-]{43}/i.test(input)) {
     return '❌ Keep integration keys out of commands and chat. Rotate any exposed key and set LISTER_STAGING_API_KEY in the host’s secret settings.';
   }
-  if (/^connect skill$/i.test(input.trim())) return 'Use the host’s private LISTER_STAGING_API_KEY setting or run "node dist/index.js connect skill" in a private local terminal. Keep the key out of chat.';
+  if (isHelp(input) || /^connect skill$/i.test(input.trim())) return skillHelp;
   if (/^pair skill$/i.test(input.trim())) return 'Run "node dist/index.js pair skill" in a private local terminal. Keep the key out of chat.';
   if (/^forget skill$/i.test(input.trim())) return 'Run "node dist/index.js forget skill" in your own Windows terminal to remove the saved key.';
   const taskRequest = /^(?:(?:show|read) selected tasks|(?:add|complete) selected task)\b/i.test(input.trim());
@@ -2459,23 +2496,8 @@ export async function handleCommand(input: string): Promise<string> {
 }
 
 // ─── CLI Entry Point ─────────────────────────────────────────────────────────
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const input = process.argv.slice(2).join(' ');
-  if (!input) {
-    console.log('Usage: node dist/index.js <command>');
-    console.log('Examples:');
-    console.log('  node dist/index.js add "call Notary" to my today list');
-    console.log('  node dist/index.js get priority items');
-    console.log('  node dist/index.js mark item 123 done');
-    console.log('  node dist/index.js switch to staging');
-    console.log('  node dist/index.js connect skill');
-    console.log('  node dist/index.js show selected tasks');
-    console.log('  node dist/index.js show my priorities');
-    console.log('  node dist/index.js setup encryption');
-    console.log('  node dist/index.js show connection status');
-    process.exit(1);
-  }
-
+if (cliInput !== undefined) {
+  const input = cliInput;
   if (/^(connect|pair|forget) skill$/i.test(input.trim())) {
     const action = /^connect/i.test(input.trim()) ? connectInTerminal : /^forget/i.test(input.trim()) ? forgetInTerminal : pairInTerminal;
     action(runtimeBaseUrl).then(result => {

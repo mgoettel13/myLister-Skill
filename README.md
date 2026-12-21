@@ -13,6 +13,8 @@ Use Node.js 22.13 or later. Pick **one** installation path on the computer that 
 
 Use this folder for the commands below. Point the host at the installed `SKILL.md` and keep the client and dependencies together. See the [agent installation guide](references/agent-installation.md) for discovery and update checks.
 
+Run `node dist/index.js help` to check the installed copy offline. It should identify the reusable API key preview even before you set up an account. If it only lists older commands, check which installation the host loaded.
+
 ## Connect with one reusable staging key
 
 When the matching staging service is available, follow these steps.
