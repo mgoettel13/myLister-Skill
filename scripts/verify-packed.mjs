@@ -36,6 +36,8 @@ try {
     assert.equal(run.stdout, firstHelp);
     assert.match(run.stdout, /reusable API key/i);
     assert.match(run.stdout, /show connection status/);
+    assert.match(run.stdout, /show selected tasks for list 2/);
+    assert.match(run.stdout, /show my priorities for list 2/);
     assert.match(run.stdout, /update skill/);
   }
   assert.equal(readFileSync(settings, 'utf8'), 'invalid settings');

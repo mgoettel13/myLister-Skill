@@ -41,6 +41,8 @@ When staging is ready, set LISTER_ENVIRONMENT=staging and choose one method.
 Restart the Skill. Run "show connection status" to check access without reading tasks.
   show selected tasks     Read decrypted tasks on the chosen lists
   show my priorities      Read priority tasks when allowed
+  show selected tasks for list 2     Use the number under “List numbers and IDs” for this key
+  show my priorities for list 2      Use the same number for priorities
   add selected task: Buy milk     Add to a single approved list when allowed
   retry selected task <reference>: Buy milk     Retry an unconfirmed add with the exact original text
 
@@ -1911,7 +1913,10 @@ export async function handleCommand(input: string): Promise<string> {
     if (parseIntent(input).intent === 'connection_status') return windowsStatus(runtimeBaseUrl);
     return '🔒 Unapproved lists stay locked. Run "show connection status" to check available actions.';
   }
-  if (taskRequest || (priorityRequest && /^mlr2_/i.test(runtimeApiKey))) return selectedCommand(runtimeBaseUrl, runtimeApiKey, input);
+  // A numbered destination only exists within a reusable key. Never send
+  // that command to the account-wide priority view on another connection.
+  const numberedPriorities = /^(?:show|read)\s+my\s+priorities\s+for\s+list\b/i.test(input.trim());
+  if (taskRequest || numberedPriorities || (priorityRequest && /^mlr2_/i.test(runtimeApiKey))) return selectedCommand(runtimeBaseUrl, runtimeApiKey, input);
   const parsed = parseIntent(input);
   if (/^mlr2_/i.test(runtimeApiKey)) {
     if (parsed.intent === 'connection_status') return integrationStatus(runtimeBaseUrl, runtimeApiKey);

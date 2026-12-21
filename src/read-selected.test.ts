@@ -107,6 +107,55 @@ function commands(...responses: unknown[]) {
   return { calls, run, writes };
 }
 
+test('a numbered read follows the freshly verified order, requests one list and retains its original number', async () => {
+  const reordered = { ...priorities, listIds: [second, first] };
+  const h = mock(context, { ...page, listId: second }, reordered, page, priorities, page);
+  const run = (input: string) => selectedCommand(api, key, input, h.transport);
+  for (const [input, position] of [['show selected tasks for list 2', 2], ['read my priorities for list 2', 2],
+    ['SHOW MY PRIORITIES FOR LIST 1', 1]] as const) {
+    const result = await run(input);
+    assert.ok(result.includes('Selected list ' + position + '\n'));
+    assert.match(result, /Find my keys/);
+    assert.equal(result.match(/Selected list /g)?.length, 1);
+    for (const value of [first, second, key]) assert.ok(!result.includes(value));
+  }
+  assert.deepEqual(h.paths, ['context', 'lists/' + second + '/tasks', 'context', 'lists/' + first + '/priorities',
+    'context', 'lists/' + first + '/priorities'].map(path => endpoint + path));
+});
+
+test('list 20 is readable only on a grant containing all 20 destinations', async () => {
+  const listIds = Array.from({ length: 20 }, (_, i) => i.toString(16).padStart(24, '0'));
+  const h = mock({ ...context, listIds }, { ...page, listId: listIds[19] }, context);
+  assert.match(await selectedCommand(api, key, 'read selected tasks for list 20', h.transport), /Selected list 20/);
+  assert.match(await selectedCommand(api, key, 'read selected tasks for list 20', h.transport), /number is unavailable/);
+  assert.deepEqual(h.paths, [endpoint + 'context', endpoint + 'lists/' + listIds[19] + '/tasks', endpoint + 'context']);
+});
+
+test('unsupported numbers and numbered changes never make requests', async () => {
+  const h = mock();
+  for (const invalid of ['', '0', '01', '-1', '+2', '1.0', '21', '100', '2 or 1', '../2', '2\nshow selected tasks']) {
+    assert.doesNotMatch(await selectedCommand(api, key, 'show selected tasks for list ' + invalid, h.transport), /Find my keys/);
+  }
+  for (const input of ['add selected task to list 2: milk', 'complete selected task ' + task.id + ' in list 2 revision 0']) {
+    assert.match(await selectedCommand(api, key, input, h.transport), /^🔒/);
+  }
+  for (const invalid of [NaN, Infinity, -1, 0, 1.5, 21]) assert.match(await readSelectedTasks(api, key, h.transport, invalid), /^❌/);
+  assert.deepEqual(h.paths, []);
+});
+
+test('a number never widens access or falls back to another destination on refusal or mismatched data', async () => {
+  const h = commands(context, addOnly, priorities, json({ error: key }, 403), priorities, page);
+  assert.match(await h.run('show my priorities for list 1'), /Priority access is unavailable/);
+  assert.match(await h.run('read selected tasks for list 2'), /can only add/);
+  assert.match(await h.run('show my priorities for list 2'), /Priority access denied/);
+  const rejected = await h.run('show selected tasks for list 2');
+  assert.match(rejected, /Could not verify/);
+  assert.doesNotMatch(rejected, /Find my keys/);
+  assert.deepEqual(h.calls.map(c => c.url), ['context', 'context', 'context', 'lists/' + second + '/priorities',
+    'context', 'lists/' + second + '/tasks'].map(path => endpoint + path));
+  assert.equal(h.writes().length, 0);
+});
+
 test('only an exact true approval marker permits priorities or changes, including read-only priority keys', async () => {
   const status = await integrationStatus(api, key, mock(priorities).transport);
   assert.match(status, /Priority access is enabled/);
@@ -425,18 +474,19 @@ test('Skill commands never enroll, change environment or write through legacy co
   });
   const { handleCommand } = await import('./index.js');
   for (const input of ['add "test" to my list', 'complete task 1', 'list summary', 'setup encryption',
-    'show selected tasks for ../lists', 'switch to production', 'show selected tasks ' + key]) {
+    'show selected tasks for ../lists', 'show my priorities for list 01', 'switch to production', 'show selected tasks ' + key]) {
     const result = await handleCommand(input);
     assert.ok(!result.includes(key));
     assert.match(result, /Use "show connection status"|Rotate/);
   }
   assert.deepEqual(paths, []);
   for (const input of ['show selected tasks', 'read selected tasks for ' + first, 'am I connected?', 'show my priorities',
+    'show selected tasks for list 2', 'read my priorities for list 1',
     'retry selected task 00000000-0000-4000-8000-000000000000.' + '1'.repeat(64) + ': synthetic',
     'add selected task: synthetic', 'complete selected task ' + other + ' in ' + first + ' revision 0']) {
     const result = await handleCommand(input);
     assert.ok(!result.includes(key));
     assert.match(result, /network/);
   }
-  assert.deepEqual(paths, Array(7).fill(endpoint + 'context'));
+  assert.deepEqual(paths, Array(9).fill(endpoint + 'context'));
 });

@@ -35,12 +35,14 @@ Use synthetic lists only. The Skill checks the key and permissions for each comm
 | --- | --- |
 | First 50 unarchived text tasks per selected standard or project list | `show selected tasks` |
 | Priorities on selected lists | `show my priorities` |
-| Narrow either view to one list | Append ` for <list ID>` |
+| Narrow either view to one list | Append ` for list 2` or ` for <list ID>` |
 | Add to the only approved list | `add selected task: Buy milk` |
 | Add to a specific approved list | `add selected task to <list ID>: Buy milk` |
 | Retry an unconfirmed add on the same connection | `retry selected task <reference>: Buy milk` |
 | Complete a displayed task | `complete selected task <task ID> in <list ID> revision <number>` |
 | Complete a displayed priority | Append ` from priorities` to the completion command |
+
+Open **List numbers and IDs** for the current key in MyLister. If Shopping is number 2 there, ask for `show selected tasks for list 2` or `show my priorities for list 2`. Each key has its own order, which can differ from Home. Numbers work for reads only. Use the exact list ID when specifying where to make a change.
 
 Check `show connection status` for priority access. Newly issued keys with read permission and explicit priority approval can view priorities on standard lists only. Project lists are excluded. Earlier read-only keys can still read selected tasks. They cannot view priorities or make changes. A denial never triggers a fallback to other tasks or broader access.
 

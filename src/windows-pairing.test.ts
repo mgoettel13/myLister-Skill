@@ -367,8 +367,10 @@ test('one saved scoped key supports a priority view and one explicit add without
   assert.match(result, /Windows Credential Manager saved/);
   const command = (input: string) => windowsSelectedCommand(api, input, transport, h.provider);
   assert.match(await command('show my priorities'), /Synthetic priority/);
+  assert.match(await command('read my priorities for list 1'), /Synthetic priority/);
   assert.match(await command('add selected task: Sample'), /added/);
   assert.deepEqual(requests, ['GET ' + prefix + 'context', 'GET ' + prefix + 'context', 'GET ' + list + 'priorities',
+    'GET ' + prefix + 'context', 'GET ' + list + 'priorities',
     'GET ' + prefix + 'context', 'POST ' + list + 'tasks']);
   assert.equal(h.state.prompts, 1);
   assert.equal(h.state.writes, 1);

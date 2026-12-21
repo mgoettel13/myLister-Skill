@@ -1404,6 +1404,13 @@ describe('handleCommand — integration (mocked fetch)', () => {
     assert.ok(!answer.includes(synthetic));
   });
 
+  it('a numbered priority view never uses account-wide credentials', async () => {
+    for (const command of ['show my priorities for list 2', 'read my priorities for list -1',
+      'show my priorities for list', 'show my priorities for  list 2']) {
+      assert.match(await handleCommand(command), /needs a selected task key/);
+    }
+  });
+
   it('returns help text for unknown intent', async () => {
     const result = await handleCommandFn('Hello world');
     assert.ok(result.includes("didn't understand"));
