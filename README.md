@@ -1,6 +1,6 @@
 # MyLister skill
 
-Use one MyLister key in the Skill and other trusted tools that need the same lists and permissions. Dot, OpenClaw and Codex can all run this client.
+Use one MyLister key in the Skill and other trusted tools that need the same lists and permissions. Local package discovery has been tested with Codex and OpenClaw. Dot still needs verification on a connected computer. See the [installation guide](references/agent-installation.md).
 
 **Local preview only.** Reusable keys are unavailable on hosted staging. Use synthetic data in the isolated test environment. You can install the client now. Wait for hosted support before connecting it to staging. Leave production and existing account-wide connections unchanged.
 

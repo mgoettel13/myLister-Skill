@@ -19,7 +19,7 @@ Identify the host, OS user, active agent/profile, and whether commands run local
 
 1. Identify the active Gateway/profile, agent workspace, and command execution host. For remote Gateways, install on the relevant remote host, not merely on the computer showing its dashboard.
 2. Inspect the active configuration's agent workspace, state directory, and `skills.load.extraDirs`. Respect custom config/state locations; do not assume every profile uses `~/.openclaw`.
-3. Prefer `<active-workspace>/skills/lister` for this agent. For an intentionally shared installation, use `<active-state-directory>/skills/lister` (normally `~/.openclaw/skills/lister`). An explicitly configured extra skill root is also valid. Workspace skills can shadow shared copies of the same name; check which copy wins. See [OpenClaw loading order](https://docs.openclaw.ai/tools/skills#loading-order).
+3. For just one agent, use a complete checkout at `<active-workspace>/skills/lister`. For a packaged install available to agents sharing this configuration, follow the archive instructions below. The package can stay in its installation folder. Workspace skills can shadow other copies with the same name. See [OpenClaw loading order](https://docs.openclaw.ai/tools/skills#loading-order).
 4. If the agent has an explicit skills allowlist, add `lister` without replacing its other entries. Refresh discovery using the installed version's Skills controls, then use a fresh session to confirm the selected source. See [OpenClaw skills configuration](https://docs.openclaw.ai/tools/skills-config).
 
 Before writing, check for existing copies of `lister`. Preserve local changes and update only the intended installation. Dot and OpenClaw may share a reusable key when the owner wants the same permissions and revocation for both. Keep private configuration folders separate.
@@ -38,6 +38,10 @@ cd node_modules/lister-skill
 ```
 
 This is the working directory for the commands below. The package includes compiled JavaScript and omits the TypeScript source. **Do not run `npm ci` or rebuild here.** Keep the parent `node_modules` tree intact so Node can resolve dependencies. Configure the host to load this package’s `SKILL.md` using its supported skill discovery mechanism. Verify discovery separately. If the host requires a standalone folder in a specific skill root, use the complete source path below instead.
+
+**OpenClaw package setup.** Append the absolute path ending in `node_modules/lister-skill` to [`skills.load.extraDirs`](https://docs.openclaw.ai/tools/skills-config). Keep existing entries. Point only to this package, never the whole dependency folder. Agents using that configuration can discover the instructions. Configure any credentials separately on the intended execution host.
+
+Run [`openclaw skills info lister --json`](https://docs.openclaw.ai/cli/skills) from the intended workspace. Check that `eligible` and `modelVisible` are true and `filePath` points to the installed package's `SKILL.md`. A different path means another copy won. If disabled, missing or shadowed, stop before entering a key. Confirm the intended copy and any access restrictions with the owner. Run `node dist/index.js help` from the verified `baseDir` and check for the reusable key and retry commands.
 
 ### Complete source checkout
 
@@ -67,6 +71,8 @@ The offline help should identify the reusable API key preview. If it only shows 
 Start a fresh task and verify which `SKILL.md` the host actually loads. Record its absolute path and the approved source revision or archive identifier. Copying the instructions alone leaves the client missing.
 
 Maintainers with the Codex CLI can run `npm run test:package -- --codex` from the built source checkout. It installs the archive in a temporary folder, checks discovery in an isolated Codex profile and runs offline help through the workspace link. It leaves existing installations alone.
+
+For the OpenClaw check, use a Node version supported by both clients. Set `MYLISTER_TEST_OPENCLAW` to the absolute path of a trusted installed `openclaw.mjs` and run `npm run test:package -- --openclaw`. The test uses a temporary profile, loads the package directly, checks for an older workspace copy and verifies that disabling the Skill hides it from the model. Tested with OpenClaw 2026.12.16 and Node 24.22.1. No Gateway, model or account connection is required.
 
 ## 3. Connect one reusable key when supported
 

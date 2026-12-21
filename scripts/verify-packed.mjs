@@ -54,6 +54,10 @@ try {
     const { verifyCodex } = await import('./verify-codex.mjs');
     await verifyCodex(folder, skill);
   }
+  if (process.argv.includes('--openclaw')) {
+    const { verifyOpenClaw } = await import('./verify-openclaw.mjs');
+    verifyOpenClaw(folder, skill);
+  }
   if (process.argv.includes('--keep')) console.log(skill);
 } finally {
   if (!process.argv.includes('--keep') && dirname(folder) === root && realpathSync(folder) === folder)
