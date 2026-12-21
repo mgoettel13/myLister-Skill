@@ -145,9 +145,14 @@ test('Windows refuses invalid add-only scopes and rechecks the saved destination
   const destination = prefix + 'lists/' + listId + '/tasks';
   const requests: string[] = [];
   let listIds = [listId, 'd'.repeat(24)];
+  const bodies: string[] = [];
   const transport = async (url: unknown, init?: ApiInit) => {
     requests.push(init?.method + ' ' + url);
     assert.ok(new ApiHeaders(init?.headers).get('x-api-key') === key);
+    if (url === destination) {
+      bodies.push(String(init?.body));
+      if (bodies.length === 1) throw new Error('Lost receipt');
+    }
     const data = url === prefix + 'context' ? { ...grant, listIds, contentReady: true, taskActions: true, permissions: ['add'] }
       : url === destination ? { listId, id, added: true } : null;
     return new ApiResponse(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
@@ -162,13 +167,18 @@ test('Windows refuses invalid add-only scopes and rechecks the saved destination
   assert.match(status, /add only on 1 list/);
   assert.doesNotMatch(status, /show selected tasks|show my priorities/);
   const command = (input: string) => windowsSelectedCommand(api, input, transport, h.provider);
-  assert.match(await command('add selected task: Synthetic'), /added/);
+  const failed = await command('add selected task: Synthetic');
+  const reference = /Retry reference: (\S+)$/.exec(failed)?.[1];
+  assert.ok(reference);
+  assert.equal(bodies.length, 1);
+  assert.match(await command('retry selected task ' + reference + ': Synthetic'), /confirmed in list/);
+  assert.equal(bodies[1], bodies[0]);
   assert.match(await windowsTasks(api, listId, transport, h.provider), /can only add/);
   assert.match(await command('show my priorities'), /can only add/);
   assert.match(await command('complete selected task ' + id + ' in ' + listId + ' revision 0'), /does not allow/);
   listIds = [listId, 'd'.repeat(24)];
   assert.match(await command('add selected task: Synthetic'), /^❌/);
-  assert.deepEqual(requests.filter(path => path !== 'GET ' + prefix + 'context'), ['POST ' + destination]);
+  assert.deepEqual(requests.filter(path => path !== 'GET ' + prefix + 'context'), Array(2).fill('POST ' + destination));
   assert.equal(h.state.writes, 1);
   assert.deepEqual(readdirSync(h.folder), ['windows-skill.id']);
   assert.ok(!readFileSync(h.marker).includes(key));

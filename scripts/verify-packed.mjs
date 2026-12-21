@@ -20,7 +20,7 @@ try {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) =>
     /^(path|systemroot|windir|temp|tmp|userprofile|localappdata|home)$/i.test(k)));
   const manifest = JSON.parse(readFileSync(join(skill, 'skill.json'), 'utf8'));
-  for (const action of ['help','show','connect','read','add','complete','forget','pair']) {
+  for (const action of ['help','show','connect','read','add','retry','complete','forget','pair']) {
     assert(manifest.commands.includes(action), action);
   }
   env.LISTER_CONFIG_DIR = folder;

@@ -1,5 +1,5 @@
 import nodeFetch from 'node-fetch';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { configuredApiKey, STAGING_BASE_URL } from './configuration.js';
 import { decodeBase64Url } from './crypto/p256.js';
 
@@ -13,7 +13,7 @@ export const SELECTED_HELP = 'Use "show connection status" to check approved fea
 const ADD_ONLY = 'This key can only add tasks to one approved list. It cannot show tasks, priorities or history, or complete tasks.';
 const NO_PRIORITIES = 'Priority access is unavailable with this key. Only newly approved keys can show priorities on standard lists. Project lists are excluded.';
 const OUTSIDE_SELECTION = '❌ This list is outside the key’s selection.';
-const UNCONFIRMED = '❌ The change could not be confirmed. No retry was made. Check MyLister before trying again.';
+const UNCONFIRMED = '❌ The change could not be confirmed. No retry was made automatically. Check MyLister before trying again.';
 const TASK_CHANGED = '❌ The task is missing, complete or has changed. Check the current tasks or priorities before requesting completion again.';
 const INVALID_CONTEXT = '❌ Could not verify the connection. Check that the Skill and staging API support the same integration preview.';
 const INVALID_KEY = '❌ The connection key is invalid, expired or revoked. Check Settings → Integrations in staging and replace the saved key.';
@@ -75,23 +75,23 @@ function validateConnection(value: unknown, taskKey: boolean) {
       : NO_PRIORITIES] : []),
     ...(canAdd || canComplete ? ['Approved list IDs: ' + listIds.join(', ')] : []),
   ].join('\n');
-  return { verified: true as const, message, listIds, expiry, canAdd, canComplete, canRead, canPrioritize: canRead && hasActions };
+  return { verified: true as const, message, grantId: id, listIds, expiry, canAdd, canComplete, canRead, canPrioritize: canRead && hasActions };
 }
 
 type Page = 'tasks' | 'priorities';
 type Request =
   | { kind: 'context' }
   | { kind: Page; listId: string }
-  | { kind: 'add'; listId: string; content: string }
+  | { kind: 'add'; listId: string; content: string; requestId: string }
   | { kind: 'complete'; listId: string; taskId: string; revision: number };
 
-// No free-form paths, retries, redirects or response bodies in errors.
+// No free-form paths, automatic retries, redirects or response bodies in errors.
 async function requestIntegration(key: string, transport: typeof nodeFetch, request: Request = { kind: 'context' }) {
   if (request.kind !== 'context' && (!key.startsWith('mlr2_') || !isId(request.listId))) return rejected(INVALID_CONTEXT);
   if (request.kind === 'complete' && !isId(request.taskId)) return rejected(INVALID_CONTEXT);
   const path = request.kind === 'context' ? 'context' : 'lists/' + request.listId + '/' +
     (request.kind === 'complete' ? 'tasks/' + request.taskId + '/complete' : request.kind === 'add' ? 'tasks' : request.kind);
-  const body = request.kind === 'add' ? JSON.stringify({ content: request.content, requestId: randomUUID() })
+  const body = request.kind === 'add' ? JSON.stringify({ content: request.content, requestId: request.requestId })
     : request.kind === 'complete' ? JSON.stringify({ expectedRevision: request.revision }) : undefined;
   try {
     const response = await transport(`${STAGING_BASE_URL}/v1/integrations/${path}`, {
@@ -103,7 +103,7 @@ async function requestIntegration(key: string, transport: typeof nodeFetch, requ
     });
     if (response.status === 409 && request.kind === 'complete') return rejected(TASK_CHANGED);
     if (response.status === 429) return rejected(body
-      ? '❌ Too many requests. The change could not be confirmed. No retry was made. Wait a minute and check MyLister before trying again.'
+      ? '❌ Too many requests. The change could not be confirmed. No retry was made automatically. Wait a minute and check MyLister before trying again.'
       : '❌ Too many requests. Wait a minute before trying again. Apps using the same API key share its request limit.');
     if (body && response.status !== 200) return rejected(UNCONFIRMED);
     if (response.status === 401) return rejected(INVALID_KEY);
@@ -210,14 +210,26 @@ export async function readSelectedTasks(baseUrl: string, key: string, transport 
   return output.trimEnd();
 }
 
-type Change = { kind: 'add'; listId?: string; content: string }
+// A local routing check, never an authorization credential. Avoid storing a task,
+// a digest of its text, or the user's key. The API checks the original content
+// and destination against its receipt and reauthorizes every request.
+function retryReference(grantId: string, listId: string, requestId: string) {
+  const route = createHash('sha256').update(JSON.stringify([grantId, listId, requestId])).digest('hex');
+  return requestId + '.' + route;
+}
+
+type Change = { kind: 'add'; listId?: string; content: string; requestId: string; retry?: string }
   | { kind: 'complete'; listId: string; taskId: string; revision: number; source: Page };
 
 async function changeSelectedTask(baseUrl: string, key: string, transport: typeof nodeFetch, change: Change) {
   const grant = await checkIntegration(baseUrl, key, transport);
   if (!grant.verified) return grant.message;
   if (change.kind === 'add' ? !grant.canAdd : !grant.canComplete) return '❌ This key does not allow that change.';
-  const listId = change.listId ?? (grant.listIds.length === 1 ? grant.listIds[0] : undefined);
+  const retry = change.kind === 'add' ? change.retry : undefined;
+  const listId = change.kind === 'add' && retry
+    ? grant.listIds.find(id => retryReference(grant.grantId, id, change.requestId) === retry)
+    : change.listId ?? (grant.listIds.length === 1 ? grant.listIds[0] : undefined);
+  if (retry && !listId) return '❌ This retry does not match the original connection and list. No change was sent.';
   if (!listId) return '❌ More than one list is approved. Use "add selected task to <list ID>: <text>".';
   if (!grant.listIds.includes(listId)) return OUTSIDE_SELECTION;
   if (change.kind === 'complete') {
@@ -229,12 +241,15 @@ async function changeSelectedTask(baseUrl: string, key: string, transport: typeo
   }
   if (grant.expiry.getTime() <= Date.now()) return INVALID_KEY;
   const result = await requestIntegration(key, transport, { ...change, listId });
-  if (!('data' in result)) return result.message;
+  const uncertain = (message = UNCONFIRMED) => change.kind !== 'add' ? message :
+    message + '\nTo retry, use "retry selected task <reference>: <original text>". A new add can create a duplicate.\nRetry reference: ' +
+      retryReference(grant.grantId, listId, change.requestId);
+  if (!('data' in result)) return uncertain(result.message);
   const data = result.data;
   if (!data || typeof data !== 'object' || Array.isArray(data) || Object.keys(data).length !== 3 ||
-      !('listId' in data) || data.listId !== listId || !('id' in data) || !isId(data.id)) return UNCONFIRMED;
+      !('listId' in data) || data.listId !== listId || !('id' in data) || !isId(data.id)) return uncertain();
   if (change.kind === 'add') return 'added' in data && data.added === true
-    ? '✅ Task ' + data.id + ' added to list ' + listId + '.' : UNCONFIRMED;
+    ? '✅ Task ' + data.id + (retry ? ' confirmed in list ' : ' added to list ') + listId + '.' : uncertain();
   return 'completed' in data && data.completed === true && data.id === change.taskId
     ? '✅ Task ' + data.id + ' completed in list ' + listId + '.' : UNCONFIRMED;
 }
@@ -247,12 +262,16 @@ export async function selectedCommand(baseUrl: string, key: string, input: strin
   if (read) return readSelectedTasks(baseUrl, key, transport, read[2]?.toLowerCase(),
     read[1].toLowerCase() === 'my priorities' ? 'priorities' : 'tasks');
   const add = /^add selected task(?: to ([a-f0-9]{24}))?: (.+)$/i.exec(input);
-  if (add) {
-    const content = add[2];
+  const retry = /^retry selected task (([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})\.[a-f0-9]{64}): (.+)$/i.exec(input);
+  if (add || retry) {
+    const content = retry ? retry[3] : add![2];
     if (!content.trim() || Buffer.byteLength(content) > 4096 || /[\u0000-\u001f\u007f-\u009f\uD800-\uDFFF]/u.test(content)) {
       return '❌ Provide one nonblank line of text up to 4096 UTF-8 bytes.';
     }
-    return changeSelectedTask(baseUrl, key, transport, { kind: 'add', listId: add[1]?.toLowerCase(), content });
+    return changeSelectedTask(baseUrl, key, transport, {
+      kind: 'add', listId: add?.[1]?.toLowerCase(), content,
+      requestId: retry?.[2].toLowerCase() ?? randomUUID(), retry: retry?.[1].toLowerCase(),
+    });
   }
   const complete = /^complete selected task ([a-f0-9]{24}) in ([a-f0-9]{24}) revision (0|[1-9]\d{0,9})( from priorities)?$/i.exec(input);
   if (complete && validRevision(Number(complete[3]))) {

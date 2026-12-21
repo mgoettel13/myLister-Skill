@@ -41,6 +41,7 @@ Restart the Skill. Run "show connection status" to check access without reading 
   show selected tasks     Read decrypted tasks on the chosen lists
   show my priorities      Read priority tasks when allowed
   add selected task: Buy milk     Add to a single approved list when allowed
+  retry selected task <reference>: Buy milk     Retry an unconfirmed add with the exact original text
 
 Use "forget skill" to remove a saved Windows copy. Revoke in MyLister to stop all copies.
 See SKILL.md for multiple lists, completion and existing account connections.`;
@@ -1898,7 +1899,7 @@ export async function handleCommand(input: string): Promise<string> {
   if (isHelp(input) || /^connect skill$/i.test(input.trim())) return skillHelp;
   if (/^pair skill$/i.test(input.trim())) return 'Run "node dist/index.js pair skill" in a private local terminal. Keep the key out of chat.';
   if (/^forget skill$/i.test(input.trim())) return 'Run "node dist/index.js forget skill" in your own Windows terminal to remove the saved key.';
-  const taskRequest = /^(?:(?:show|read) selected tasks|(?:add|complete) selected task)\b/i.test(input.trim());
+  const taskRequest = /^(?:(?:show|read) selected tasks|(?:add|complete|retry) selected task)\b/i.test(input.trim());
   const priorityRequest = /^(?:show|read) my priorities\b/i.test(input.trim());
   if (process.env.LISTER_SKILL_STORAGE) {
     if (runtimeApiKey || process.env.LISTER_SKILL_STORAGE !== 'windows') {

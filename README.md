@@ -38,6 +38,7 @@ Use synthetic lists only. The Skill checks the key and permissions for each comm
 | Narrow either view to one list | Append ` for <list ID>` |
 | Add to the only approved list | `add selected task: Buy milk` |
 | Add to a specific approved list | `add selected task to <list ID>: Buy milk` |
+| Retry an unconfirmed add on the same connection | `retry selected task <reference>: Buy milk` |
 | Complete a displayed task | `complete selected task <task ID> in <list ID> revision <number>` |
 | Complete a displayed priority | Append ` from priorities` to the completion command |
 
@@ -46,6 +47,8 @@ Check `show connection status` for priority access. Newly issued keys with read 
 For integration testing, priorities require both read permission and the exact boolean `taskActions: true` in the staging context. Changes require that flag and the corresponding action in `permissions`. The add-only grant must have exactly one list ID, `permissions: ["add"]`, `contentReady: true` and `taskActions: true` in the six-field task context. A five-field task context is valid only for the earlier read-only grant. Connection-only and installation-bound keys keep their existing contracts.
 
 Keys with change permissions display the approved list IDs. Add accepts one nonblank line up to 4,096 UTF-8 bytes. Completion requires the exact task ID, list ID and revision shown for a key with completion permission. Revision zero is valid. The Skill rechecks the same page before completing the task. If a change cannot be confirmed, check MyLister before issuing a new command. Repeating an add can create a second task.
+
+**If the reply is lost**, ask the Skill to “retry that add” while it still has the original request and the reference from the failure. It never retries automatically. A retry sends the exact text with the original request ID to the same list. If the task was saved, the API can return the original receipt. If the request never arrived, the retry can create the task. This also works for Add only. The reference gives no access by itself. If the reference or original text is missing, or the key has changed, check MyLister before doing anything else.
 
 To keep task text out of shell history and process arguments, pass the user's command directly to `handleCommand(input)` from `dist/index.js` in the host process. Never construct shell commands from task text or save requests and results to logs.
 

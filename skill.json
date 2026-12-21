@@ -3,5 +3,5 @@
   "version": "2.0.0",
   "description": "Manage MyLister tasks and priorities. Use help for the local reusable API key preview.",
   "main": "dist/index.js",
-  "commands": ["help", "connect", "forget", "show", "read", "complete", "add", "get", "list", "mark", "remove", "update", "move", "note", "comment", "reminder", "project", "priority", "export", "email", "send", "attachment", "upload", "health", "version", "set", "environment", "env", "staging", "production", "api", "key", "setup", "status", "pair"]
+  "commands": ["help", "connect", "forget", "show", "read", "complete", "add", "retry", "get", "list", "mark", "remove", "update", "move", "note", "comment", "reminder", "project", "priority", "export", "email", "send", "attachment", "upload", "health", "version", "set", "environment", "env", "staging", "production", "api", "key", "setup", "status", "pair"]
 }

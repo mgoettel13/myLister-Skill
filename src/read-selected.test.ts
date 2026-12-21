@@ -290,6 +290,62 @@ test('invalid commands and unrelated keys are rejected before making any request
   assert.equal(h.calls.length, 0);
 });
 
+test('only an explicit retry can reuse a lost add receipt, including on an add-only connection', async () => {
+  const content = 'Buy tea · Grüße 🌷';
+  for (const grant of [addOnly, { ...editable, listIds: [first, second] }]) {
+    const reordered = { ...grant, listIds: [...grant.listIds].reverse() };
+    const h = commands(grant, new Error(key), reordered, json({}, 429), grant, added, grant, added);
+    const original = 'add selected task to ' + first + ': ' + content;
+    const failed = await h.run(original);
+    assert.ok(![key, first, context.id, content].some(value => failed.includes(value)));
+    const reference = /Retry reference: (\S+)$/.exec(failed)?.[1];
+    assert.ok(reference);
+    const again = 'retry selected task ' + reference + ': ' + content;
+    assert.equal(h.writes().length, 1);
+    const limited = await h.run(again);
+    assert.match(limited, /Wait a minute/);
+    assert.ok(limited.endsWith('Retry reference: ' + reference));
+    assert.equal(h.writes().length, 2);
+    assert.equal(await h.run(again), '✅ Task ' + task.id + ' confirmed in list ' + first + '.');
+    assert.match(await h.run(original), /added to list/);
+    const bodies = h.writes().map(call => JSON.parse(String(call.init?.body)));
+    assert.deepEqual(bodies[0], { content, requestId: reference.split('.')[0] });
+    assert.deepEqual(bodies[1], bodies[0]);
+    assert.deepEqual(bodies[2], bodies[0]);
+    assert.notEqual(bodies[3].requestId, bodies[0].requestId);
+    assert.deepEqual(h.calls.map(call => call.url), Array(4).fill([
+      endpoint + 'context', endpoint + 'lists/' + first + '/tasks',
+    ]).flat());
+  }
+});
+
+test('a retry cannot switch lists, switch grants, or proceed after a denial', async () => {
+  const lost = await commands(addOnly, new Error()).run(add + 'Test');
+  const ref = /Retry reference: (\S+)$/.exec(lost)?.[1];
+  assert.ok(ref);
+  const prefix = 'retry selected task ';
+  const retry = prefix + ref + ': Test';
+  for (const reply of [{ ...addOnly, id: second }, { ...addOnly, listIds: [second] }, context,
+    { ...addOnly, expiresAt: '2021-01-01T10:00:00Z' }, json({}, 403), json({}, 429), new Error()]) {
+    const h = commands(reply);
+    assert.match(await h.run(retry), /^❌/);
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.writes().length, 0);
+  }
+  const h = commands(addOnly);
+  const altered = ref.slice(0, -1) + (ref.endsWith('0') ? '1' : '0');
+  assert.match(await h.run(prefix + altered + ': Test'), /No change was sent/);
+  assert.equal(h.writes().length, 0);
+  for (const input of [prefix + ref.slice(1) + ': Test', prefix + ref + ': ' + key, retry + '\n' + add + 'More',
+    prefix + ref + ':  ', prefix + ref + ': ' + 'é'.repeat(2049), retry.replace(ref, '../')]) {
+    assert.doesNotMatch(await h.run(input), /^✅/);
+  }
+  assert.match(await h.run(retry, key, PRODUCTION_BASE_URL), /^❌/);
+  assert.equal(h.calls.length, 1);
+  assert.doesNotMatch(await commands(new Error()).run(add + 'Test'), /Retry reference/);
+  assert.doesNotMatch(await commands(editable, revisionPage, new Error()).run(complete + '0'), /Retry reference/);
+});
+
 test('a temporary limit stops reads and changes without exposing results or retrying', async () => {
   const limit = () => json({ error: key }, 429);
   for (const replies of [[limit()], [context, page, limit()]]) {
@@ -376,10 +432,11 @@ test('Skill commands never enroll, change environment or write through legacy co
   }
   assert.deepEqual(paths, []);
   for (const input of ['show selected tasks', 'read selected tasks for ' + first, 'am I connected?', 'show my priorities',
+    'retry selected task 00000000-0000-4000-8000-000000000000.' + '1'.repeat(64) + ': synthetic',
     'add selected task: synthetic', 'complete selected task ' + other + ' in ' + first + ' revision 0']) {
     const result = await handleCommand(input);
     assert.ok(!result.includes(key));
     assert.match(result, /network/);
   }
-  assert.deepEqual(paths, Array(6).fill(endpoint + 'context'));
+  assert.deepEqual(paths, Array(7).fill(endpoint + 'context'));
 });
