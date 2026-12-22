@@ -1,12 +1,39 @@
-# MyLister skill
+# MyLister Skill
 
-One generic API client and skill for Dot, OpenClaw, Codex, and other hosts supporting SKILL.md. It manages MyLister content and encrypts/decrypts on the computer running the skill.
+## Install the simplified Skill for Dot or OpenClaw
 
-## Install
+**Use the [staging branch](https://github.com/mgoettel13/myLister-Skill/tree/staging) for the reusable API key preview.** One key gives trusted tools the same access to selected lists. MyLister returns readable task text when the key allows reading. Revoking the key stops every copy. Use synthetic accounts and tasks only during this preview.
 
-**Agents installing for Dot or OpenClaw:** follow the [agent installation guide](references/agent-installation.md) to find the actual skills directory, configure credentials privately, and complete staging enrollment. Users can give their agent this request:
+### Copy this request into Dot or OpenClaw
 
-> Install the generic MyLister skill from https://github.com/mgoettel13/myLister-Skill for staging. Follow references/agent-installation.md. Find this host's actual skills directory, build the complete client, configure the staging key through private secret entry, and verify discovery and encrypted access. Give me the approval link and fingerprint when my passkey approval is needed. Do not ask me to paste the key into chat.
+> Install or update the MyLister `lister` Skill from https://github.com/mgoettel13/myLister-Skill.git using the `staging` branch. Follow https://github.com/mgoettel13/myLister-Skill/blob/staging/references/agent-installation.md on the computer that runs the Skill. Preserve existing connections and local changes. Build the complete client and verify that the host loads this copy. Run `node dist/index.js help` and confirm it shows the reusable API key preview. Use the staging API only. Guide me through private key entry without asking for a key in chat. Skip pairing, passkey enrollment and `setup encryption`. Verify connection status without reading or changing tasks. If any check fails, stop and tell me what happened.
+
+### Install from source
+
+Use Node.js 22.13 or later. Follow the [staging installation guide](https://github.com/mgoettel13/myLister-Skill/blob/staging/references/agent-installation.md) to choose the installation directory on Dot’s connected computer or the active OpenClaw agent’s execution host. For a fresh installation, run these commands from the selected skills directory.
+
+```sh
+git clone --branch staging --single-branch https://github.com/mgoettel13/myLister-Skill.git lister
+cd lister
+npm ci
+node dist/index.js help
+```
+
+1. Confirm the help output includes **Reusable API key (staging preview)** and `show selected tasks`. Check that the host discovers this folder’s `SKILL.md`. If an older copy loads, resolve that before entering a key.
+2. In MyLister beta, choose **API key** on a list or open **Settings → Integrations** where available. Reuse a suitable staging key or create one with the desired lists, permissions and expiry.
+3. Set `LISTER_ENVIRONMENT=staging` and keep the default staging API. Follow the [private setup instructions](https://github.com/mgoettel13/myLister-Skill/blob/staging/README.md#connect-with-one-reusable-staging-key) for Windows Credential Manager or the host’s private `LISTER_STAGING_API_KEY` setting. Keep keys out of chat, command arguments and logs.
+4. Restart the Skill and run `node dist/index.js show connection status`. Check the list count, permissions and expiry. **Setup ends here.** See [selected task commands](https://github.com/mgoettel13/myLister-Skill/blob/staging/README.md#work-with-selected-tasks-in-staging) for usage.
+
+---
+
+## Existing account-wide Skill on `main`
+
+The instructions below apply only to the separate account-wide client. It encrypts and decrypts content on the computer running the Skill. For the simplified preview, use the staging instructions above.
+
+<details>
+<summary>Account-wide installation, passkey approval and usage</summary>
+
+Follow the [account-wide installation guide](references/agent-installation.md) for this client.
 
 Requires Node.js 22.13 or later.
 
@@ -89,6 +116,8 @@ const result = await handleCommand('get priority items');
 Agent hosts can translate natural requests into the parser's syntax. Commands also cover list/item edits and deletion, notes/comments, reminders, ordering, sharing, exports, attachments, and media. Permission and security failures never trigger a plaintext fallback.
 
 Current encrypted-client limits: changing an existing list's type, generating legacy file URLs, voice transcription, and voice duration metadata are not supported. Create notebooks/projects with the desired type. Encrypted sharing requires the recipient to accept the key transfer in MyLister. Older media without stable encryption bindings cannot be moved safely. Reads beyond the raw API's pagination ceiling stop with an explicit error rather than returning a partial list. HTML exports use a basic escaped layout rather than the app's full themed presentation.
+
+</details>
 
 ## Development
 
